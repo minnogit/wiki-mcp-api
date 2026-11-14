@@ -1,6 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { ConfigError } from './config.js'
+import { ConfigError, type WikiAccess } from './config.js'
+import {
+  jwtConfigFromEnv,
+  createJwtVerifier,
+  looksLikeJwt,
+  type JwtFailure,
+  type JwtVerifier,
+} from './jwt.js'
 import { TokenFileStore, type TokenEntry, type TokenFileOptions } from './token-file.js'
 
 /**
@@ -69,13 +76,18 @@ export function canPropose(principal: Principal, wiki: string): boolean {
 /** Esito di una verifica: il principal, oppure il motivo (solo per l'audit, mai per il client). */
 export type AuthCheck =
   | { principal: Principal; reason?: undefined }
-  | { principal?: undefined; reason: 'invalid-token' | 'expired-token' }
+  | { principal?: undefined; reason: 'invalid-token' | 'expired-token' | JwtFailure }
 
 export interface Authenticator {
-  /** Principal del token presentato, `undefined` se sconosciuto, revocato o scaduto. */
+  /** Principal del token presentato, `undefined` se sconosciuto, revocato o scaduto. Solo credenziali statiche (non JWT). */
   authenticate(token: string): Principal | undefined
   /** Come `authenticate`, ma distingue token scaduto da sconosciuto/revocato (per l'audit). */
   check?(token: string): AuthCheck
+  /**
+   * Verifica completa, anche asincrona (JWT). Prima le credenziali statiche; solo se nessuna
+   * combacia e il token ha forma di JWT, e il JWT è abilitato, si prova come JWT.
+   */
+  verify?(token: string): Promise<AuthCheck>
 }
 
 function sha256(value: string): Buffer {
@@ -103,6 +115,8 @@ export interface AuthenticatorOptions {
   /** Fonte delle voci per utente (con ricarica a caldo). */
   entries?: () => readonly TokenEntry[]
   now?: () => number
+  /** Verifica dei JWT Bearer (opzionale, vedi `src/jwt.ts`). */
+  jwt?: JwtVerifier
 }
 
 /**
@@ -136,7 +150,15 @@ export function createAuthenticator(options: AuthenticatorOptions): Authenticato
     return matched ? { principal: matched } : { reason: 'invalid-token' }
   }
 
-  return { authenticate: (token) => check(token).principal, check }
+  const jwt = options.jwt
+  async function verify(token: string): Promise<AuthCheck> {
+    const staticResult = check(token)
+    if (staticResult.principal || !jwt || !looksLikeJwt(token)) return staticResult
+    const result = await jwt.verify(token)
+    return 'principal' in result ? { principal: result.principal } : { reason: result.reason }
+  }
+
+  return { authenticate: (token) => check(token).principal, check, verify }
 }
 
 export interface AuthSetup {
@@ -153,17 +175,25 @@ export interface AuthSetup {
  * processo non deve mai partire aperto. Un file indicato ma illeggibile o invalido è un errore
  * di avvio; solo dopo l'avvio si tiene l'ultima versione valida.
  */
+export interface AuthFromEnvOptions extends TokenFileOptions {
+  /** `access` per gruppo delle wiki (WIKI_CONFIG), per nome di wiki. Vale solo per i JWT. */
+  access?: ReadonlyMap<string, WikiAccess>
+}
+
 export function createAuthFromEnv(
   env: NodeJS.ProcessEnv,
   wikiNames: readonly string[],
-  options: TokenFileOptions = {},
+  options: AuthFromEnvOptions = {},
 ): AuthSetup {
   const legacyToken = env.MCP_HTTP_TOKEN || undefined
   const file = env.MCP_HTTP_TOKENS_FILE?.trim() || undefined
-  if (!legacyToken && !file) {
+  // Config JWT invalida o incompleta: errore di avvio anche se ci sono altre credenziali.
+  const jwtConfig = jwtConfigFromEnv(env, wikiNames, options.access)
+  if (!legacyToken && !file && !jwtConfig) {
     throw new ConfigError(
-      'Nessuna credenziale configurata: imposta MCP_HTTP_TOKENS_FILE (token per utente) e/o ' +
-        'MCP_HTTP_TOKEN (token unico). Obbligatorio per esporre il server in HTTP.',
+      'Nessuna credenziale configurata: imposta MCP_HTTP_TOKENS_FILE (token per utente), ' +
+        'MCP_HTTP_TOKEN (token unico) e/o il JWT (MCP_JWT_JWKS_URL o MCP_JWT_PUBLIC_KEY_FILE). ' +
+        'Obbligatorio per esporre il server in HTTP.',
     )
   }
 
@@ -176,9 +206,30 @@ export function createAuthFromEnv(
       `token per utente da ${file} (${store.entries().length} voci, ricarica automatica)`,
     )
   }
+  let jwt: JwtVerifier | undefined
+  if (jwtConfig) {
+    jwt = createJwtVerifier(jwtConfig)
+    summary.push(
+      `JWT Bearer (issuer ${jwtConfig.issuer}, ${
+        jwtConfig.jwksUrl ? 'JWKS remoto' : 'chiave pubblica PEM'
+      }${jwtConfig.audience ? ', audience verificata' : ', audience NON verificata'})`,
+    )
+    if (!jwtConfig.audience) {
+      warnings.push(
+        "JWT senza MCP_JWT_AUDIENCE: i token emessi dall'issuer per qualunque altro client sono accettati. Imposta l'audience.",
+      )
+    }
+  }
+  if (!jwtConfig && options.access && options.access.size > 0) {
+    // Senza JWT non esistono principal basati sui gruppi: `access` non ha effetto (i token per
+    // utente e il legacy non lo usano). Si ignora con un avviso, senza bloccare l'avvio.
+    warnings.push(
+      `Le wiki con "access" (${[...options.access.keys()].join(', ')}) sono ignorate: il JWT non è abilitato.`,
+    )
+  }
   if (legacyToken) {
     summary.push('token legacy MCP_HTTP_TOKEN (accesso a tutte le wiki)')
-    if (!store) {
+    if (!store && !jwt) {
       warnings.push(
         'Attivo solo il token legacy MCP_HTTP_TOKEN: un segreto unico, valido per tutte le wiki e ' +
           'non revocabile senza ruotarlo per tutti. Meglio i token per utente ' +
@@ -192,6 +243,7 @@ export function createAuthFromEnv(
       legacyToken,
       entries: store ? () => store.entries() : undefined,
       now: options.now,
+      jwt,
     }),
     warnings,
     summary,

@@ -11,7 +11,7 @@ import { rankPages, substringMatches, type RankedPage } from './search-index.js'
 import { getWikiSource, type WikiSource } from './freshness.js'
 import { currentPrincipal, type Principal } from '../auth.js'
 import { log } from '../log.js'
-import type { ProposalsConfig } from '../config.js'
+import type { ProposalsConfig, WikiAccess } from '../config.js'
 import { markDenied, type DeniedReason } from '../audit.js'
 import {
   VISIBILITA,
@@ -71,6 +71,11 @@ export interface WikiContext {
    * `wikiProposePage` non è montato per questa wiki.
    */
   proposals?: ProposalsConfig
+  /**
+   * Accesso per gruppo dei principal JWT (solo configurazione: il service non lo usa, lo applica
+   * `src/jwt.ts` alla verifica del token). Senza, valgono MCP_JWT_WIKIS / MCP_JWT_PROPOSE.
+   */
+  access?: WikiAccess
 }
 
 export interface PageFrontmatter {

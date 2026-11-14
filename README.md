@@ -158,7 +158,8 @@ Configura in `.env`:
 - `MCP_HTTP_HOST` — indirizzo di ascolto (default `127.0.0.1`, solo loopback). Per raggiungere il server da un'altra macchina o da fuori da un container imposta `0.0.0.0` (o l'IP di una specifica interfaccia), preferibilmente dietro un reverse proxy con TLS. Il log di avvio riporta l'indirizzo effettivo.
 - `MCP_HTTP_RATE_LIMIT_MAX` / `MCP_HTTP_RATE_LIMIT_WINDOW_SECONDS` — rate limit per IP sulle richieste con token errato o mancante: superati `MCP_HTTP_RATE_LIMIT_MAX` fallimenti (default `10`) nella finestra (default `60` secondi) il server risponde `429` con `Retry-After`, anche se la richiesta successiva avesse il token giusto, finché la finestra non scade. Il contatore è in memoria e per IP del peer: dietro un reverse proxy tutti i client risultano lo stesso IP (`X-Forwarded-For` non viene considerato), quindi conviene limitare anche sul proxy.
 - `MCP_HTTP_TOKENS_FILE` — file JSON dei token per utente (hash, gruppi, wiki abilitate), ricaricato da solo quando cambia: vedi «Token per utente» sotto.
-- `MCP_HTTP_TOKEN` — token Bearer unico («legacy»), valido per tutte le wiki. Si può usare da solo o insieme al file dei token. Il processo si rifiuta di avviarsi se non c'è né questo né `MCP_HTTP_TOKENS_FILE`. Genera un valore casuale, es. `openssl rand -hex 32`.
+- `MCP_HTTP_TOKEN` — token Bearer unico («legacy»), valido per tutte le wiki. Si può usare da solo o insieme al file dei token. Il processo si rifiuta di avviarsi se non c'è nessuna credenziale (né questo, né `MCP_HTTP_TOKENS_FILE`, né il JWT). Genera un valore casuale, es. `openssl rand -hex 32`.
+- `MCP_JWT_JWKS_URL` **oppure** `MCP_JWT_PUBLIC_KEY_FILE` — abilita (opzionale) l'autenticazione con JWT Bearer, vedi «JWT (OIDC / Keycloak)» sotto. Esattamente una delle due; `MCP_JWT_ISSUER` è obbligatorio quando il JWT è abilitato. Altre: `MCP_JWT_AUDIENCE`, `MCP_JWT_GROUPS_CLAIM`, `MCP_JWT_USER_CLAIM`, `MCP_JWT_WIKIS`, `MCP_JWT_PROPOSE`.
 - `MCP_HTTP_EXPOSE_RAW` — se vale esattamente `true` monta in HTTP anche i tool sulle sorgenti, per le wiki che hanno una cartella raw (default: non montati). All'avvio il server dice se sono esposti.
 
 Avvio:
@@ -242,7 +243,64 @@ Comportamento:
 - **Token legacy.** `MCP_HTTP_TOKEN` continua a funzionare, da solo o insieme al file: identità `legacy`, tutte le wiki, nessun gruppo. Se è l'unica credenziale configurata, all'avvio il server stampa un avviso che consiglia i token per utente. Per revocare un'utenza basta toglierla dal file; per il token legacy bisogna cambiarlo (e riavviare).
 - **Identità nel codice.** Dentro i tool, `currentPrincipal()` (`src/auth.ts`) dà l'utente della richiesta; in stdio è `undefined` (locale, fiducia piena). Vedi CLAUDE.md.
 
-**Limiti.** Il token resta un segreto Bearer portato da chi lo usa: chi lo copia, lo è. Non c'è OAuth né SSO (si potranno innestare in seguito producendo lo stesso `Principal`). Le sessioni MCP non sono legate al token che le ha aperte (ogni richiesta è ri-autenticata col token che porta, quindi una revoca vale subito, ma un id di sessione noto non è un segreto separato). L'identità decide **quali wiki** si possono raggiungere e, dentro una wiki, **quali pagine** si vedono (vedi «Permessi per pagina»); il permesso di *proporre* modifiche è un campo a parte del token (`propose`, vedi «Proposte di modifica da remoto»); l'audit di chi chiama cosa è in «Operatività». Nel file ci sono solo hash: un file trapelato non dà accesso, ma conviene tenerlo con permessi stretti comunque.
+### JWT (OIDC / Keycloak)
+
+Opzionale, **in aggiunta** ai token per utente e al token legacy (che continuano a funzionare identici). Un `Authorization: Bearer` che ha forma di JWT (tre parti base64url separate da punti) viene provato come JWT solo se il JWT è abilitato, e solo dopo le credenziali statiche; senza JWT abilitato il comportamento è quello di sempre. Il server può avviarsi con il solo JWT come sorgente di credenziali.
+
+| Variabile | Default | Significato |
+| --- | --- | --- |
+| `MCP_JWT_JWKS_URL` | - | JWKS remoto (es. Keycloak `https://sso.example.com/realms/R/protocol/openid-connect/certs`). Solo `https` (`http` solo verso loopback). Cache delle chiavi 10 minuti, timeout 5 s |
+| `MCP_JWT_PUBLIC_KEY_FILE` | - | alternativa: chiave pubblica PEM. Esattamente una tra questa e `MCP_JWT_JWKS_URL` |
+| `MCP_JWT_ISSUER` | obbligatorio | `iss` atteso |
+| `MCP_JWT_AUDIENCE` | non impostata | `aud` atteso; se impostata è verificata. Senza, il server avvisa all'avvio: imposta sempre l'audience |
+| `MCP_JWT_GROUPS_CLAIM` | `groups` | claim con i gruppi (array di stringhe o stringa); percorso a punti per i claim annidati, es. `realm_access.roles`. Claim assente = nessun gruppo |
+| `MCP_JWT_USER_CLAIM` | `preferred_username` | claim con il nome utente; se manca si usa `sub` |
+| `MCP_JWT_WIKIS` | `*` | wiki abilitate ai JWT: elenco separato da virgole o `*`. Vale **solo per le wiki senza `access`** (vedi sotto) |
+| `MCP_JWT_PROPOSE` | vuoto (nessuna) | wiki per cui i JWT possono proporre modifiche (elenco o `*`). Vale **solo per le wiki senza `access`** |
+
+- **Sicurezza.** Solo algoritmi asimmetrici (RS/PS/ES 256-512, EdDSA): `none` e `HS*` sono rifiutati (nessuna *algorithm confusion*). Si verificano firma, `exp` (obbligatorio), `nbf`, `iss`, `aud`, con tolleranza di 30 secondi; `sub` è obbligatorio. Qualunque errore è un `401` identico agli altri, conta nel rate limit; JWKS non raggiungibile = rifiuto (fail-closed).
+- **Mappatura.** `Principal = { id: sub, user, groups, wikis, propose }`, con `wikis`/`propose` calcolati alla verifica del token dai suoi gruppi e dalla configurazione delle wiki (vedi «Accesso per gruppo»). Il gruppo `admin` ha la semantica di sempre per le pagine. Il token legacy non propone mai.
+- **Accesso per gruppo (`access` in `WIKI_CONFIG`).** Ogni wiki può avere un blocco opzionale, valido solo per i principal JWT:
+
+  ```json
+  "access": { "read": ["wiki-readers", "wiki-editors"], "propose": ["wiki-editors"] }
+  ```
+
+  Le voci sono nomi di gruppo (stringhe libere, non verificate contro l'IdP) oppure `"*"` (qualunque principal JWT autenticato). Schema rigoroso: solo `read` e `propose`, array di stringhe non vuote e senza spazi ai bordi; un campo sconosciuto o una forma errata impedisce l'avvio. Regole:
+  - la wiki è **leggibile** se un gruppo del token è in `read`; si può **proporre** solo se un gruppo è in `propose` **e** la wiki è anche leggibile (`propose` senza `read` non ha mai effetto);
+  - una wiki **con** `access` ignora `MCP_JWT_WIKIS` e `MCP_JWT_PROPOSE`; una wiki **senza** `access` si comporta come prima (quelle variabili e i loro default), quindi le installazioni esistenti non cambiano;
+  - `access` con liste vuote o assenti = nessuno (fail-closed); un gruppo sconosciuto non dà diritti;
+  - **`admin` non dà accesso implicito alla wiki**: mantiene il suo significato per le *pagine* (vede le pagine riservate), ma per entrare in una wiki con `access` deve essere elencato in `read` come qualunque altro gruppo;
+  - un JWT valido senza nessuna wiki leggibile si autentica, ma ogni `/mcp/<nome>` risponde la stessa `404` di una wiki inesistente (byte per byte), e l'evento `auth` ha `reason` `wiki-not-allowed`;
+  - token per utente e token legacy non usano `access` (restano com'erano; il legacy non propone mai);
+  - se il JWT **non** è abilitato, `access` è accettato ma **ignorato**, con un avviso all'avvio (nessun principal basato su gruppi può esistere, quindi non apre né chiude nulla).
+
+  Esempio:
+
+  ```json
+  [
+    {
+      "name": "hr",
+      "wikiPath": "/srv/wiki-hr/wiki",
+      "access": {
+        "read": ["wiki-readers", "wiki-editors", "wiki-admins"],
+        "propose": ["wiki-editors", "wiki-admins"]
+      }
+    },
+    {
+      "name": "it",
+      "wikiPath": "/srv/wiki-it/wiki",
+      "access": { "read": ["*"], "propose": ["wiki-editors"] }
+    },
+    { "name": "public", "wikiPath": "/srv/wiki-public/wiki" }
+  ]
+  ```
+
+  Qui `wiki-readers` legge `hr` e `it` ma non propone; `wiki-editors` legge e propone su entrambe; `wiki-admins` entra in `hr` perché elencato (e vede lì le pagine riservate grazie a `admin`, se il token ha anche quel gruppo); `public`, senza `access`, segue `MCP_JWT_WIKIS`/`MCP_JWT_PROPOSE`.
+- **Audit.** Nuovi `reason` nell'evento `auth` e nella metrica: `invalid-jwt` (firma, algoritmo, issuer, audience, `nbf`, claim mancanti) e `jwt-unavailable` (chiavi non raggiungibili); un JWT scaduto è `expired-token`. Né il token né i claim vengono registrati.
+- **Revoca.** Un JWT vale fino alla scadenza: usa token di breve durata.
+
+**Limiti.** Il token resta un segreto Bearer portato da chi lo usa: chi lo copia, lo è. Non c'è un flusso OAuth interattivo: il server accetta JWT già emessi da un IdP (vedi «JWT»). Le sessioni MCP non sono legate al token che le ha aperte (ogni richiesta è ri-autenticata col token che porta, quindi una revoca vale subito, ma un id di sessione noto non è un segreto separato). L'identità decide **quali wiki** si possono raggiungere e, dentro una wiki, **quali pagine** si vedono (vedi «Permessi per pagina»); il permesso di *proporre* modifiche è un campo a parte del token (`propose`, vedi «Proposte di modifica da remoto»); l'audit di chi chiama cosa è in «Operatività». Nel file ci sono solo hash: un file trapelato non dà accesso, ma conviene tenerlo con permessi stretti comunque.
 
 ### Permessi per pagina
 
@@ -455,7 +513,7 @@ Un evento per ogni accesso rifiutato (`/healthz` non genera eventi).
 {"ts":"2026-10-30T16:52:51.609Z","level":"info","event":"auth","requestId":"802a8d96-75ba-444c-88df-8375f4e9739c","ip":"127.0.0.1","reason":"wiki-not-allowed","status":404,"endpoint":"mcp","principal":{"id":"alice-1","user":"alice"},"requestedWiki":"it"}
 ```
 
-`reason` è uno di: `missing-token`, `invalid-token` (sconosciuto o revocato), `expired-token`, `rate-limited` (con `retryAfterSeconds`), `wiki-not-allowed` e `wiki-unknown` (token valido, risposta `404`; `principal` e `requestedWiki` presenti). `endpoint` è `mcp` o `metrics`. Il client riceve sempre le stesse risposte di prima (`401`, `429`, `404` identico per wiki inesistente e non abilitata): il motivo esiste solo nel log. Il token presentato e i suoi hash non vengono mai registrati. `ip` è l'indirizzo del peer: dietro un reverse proxy è quello del proxy.
+`reason` è uno di: `missing-token`, `invalid-token` (sconosciuto o revocato), `expired-token` (anche JWT scaduto), `invalid-jwt` e `jwt-unavailable` (solo con JWT abilitato), `rate-limited` (con `retryAfterSeconds`), `wiki-not-allowed` e `wiki-unknown` (token valido, risposta `404`; `principal` e `requestedWiki` presenti). `endpoint` è `mcp` o `metrics`. Il client riceve sempre le stesse risposte di prima (`401`, `429`, `404` identico per wiki inesistente e non abilitata): il motivo esiste solo nel log. Il token presentato e i suoi hash non vengono mai registrati. `ip` è l'indirizzo del peer: dietro un reverse proxy è quello del proxy.
 
 ### Privacy
 

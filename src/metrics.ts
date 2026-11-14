@@ -11,6 +11,8 @@ export const AUTH_REASONS = [
   'missing-token',
   'invalid-token',
   'expired-token',
+  'invalid-jwt',
+  'jwt-unavailable',
   'rate-limited',
   'wiki-not-allowed',
   'wiki-unknown',

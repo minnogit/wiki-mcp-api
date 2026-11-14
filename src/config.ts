@@ -144,6 +144,28 @@ const PROPOSALS_SCHEMA = z
  */
 export type ProposalsConfig = z.output<typeof PROPOSALS_SCHEMA>
 
+const GROUP_ENTRY = z
+  .string()
+  .min(1, 'non può essere vuoto')
+  .max(200)
+  .refine((v) => v.trim() === v, 'non può avere spazi ai bordi')
+  .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), 'caratteri non ammessi')
+
+// Politica di accesso per gruppo (solo JWT). Un elenco assente o vuoto = nessuno (fail-closed).
+const ACCESS_SCHEMA = z
+  .object({
+    read: z.array(GROUP_ENTRY).default([]),
+    propose: z.array(GROUP_ENTRY).default([]),
+  })
+  .strict()
+
+/**
+ * Accesso per gruppo a una wiki (campo `access` di WIKI_CONFIG), valido per i principal JWT.
+ * Le voci sono nomi di gruppo (stringhe libere, non validate contro l'IdP) oppure `"*"`
+ * (qualunque principal JWT autenticato).
+ */
+export type WikiAccess = z.output<typeof ACCESS_SCHEMA>
+
 // `name` finisce nell'URL (`/mcp/<name>`): niente maiuscole, punti o altro che richieda escape.
 const WIKI_ENTRY_SCHEMA = z
   .object({
@@ -158,6 +180,7 @@ const WIKI_ENTRY_SCHEMA = z
       .refine(isValidTimeZone, 'non è un fuso IANA valido (es. "Europe/Rome")')
       .optional(),
     proposals: PROPOSALS_SCHEMA.optional(),
+    access: ACCESS_SCHEMA.optional(),
   })
   .strict()
 
@@ -197,6 +220,7 @@ export function parseWikiConfig(data: unknown, baseDir: string): WikiContext[] {
     domain: entry.domain?.trim() || undefined,
     tz: entry.tz,
     ...(entry.proposals ? { proposals: entry.proposals } : {}),
+    ...(entry.access ? { access: entry.access } : {}),
   }))
 }
 

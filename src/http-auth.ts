@@ -164,12 +164,12 @@ export function createRequestHandler(options: RequestHandlerOptions) {
       : (() => {
           throw new Error('createRequestHandler: serve `auth` o `token`')
         })())
-  const check = (token: string): AuthCheck =>
-    auth.check?.(token) ??
-    (() => {
-      const principal = auth.authenticate(token)
-      return principal ? { principal } : { reason: 'invalid-token' as const }
-    })()
+  const check = async (token: string): Promise<AuthCheck> => {
+    if (auth.verify) return auth.verify(token)
+    if (auth.check) return auth.check(token)
+    const principal = auth.authenticate(token)
+    return principal ? { principal } : { reason: 'invalid-token' as const }
+  }
 
   return async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const tel = options.telemetry ?? processTelemetry()
@@ -252,7 +252,7 @@ export function createRequestHandler(options: RequestHandlerOptions) {
     // Token sconosciuto, revocato o scaduto: stessa 401 e stesso conteggio nel rate limit.
     const presented = bearerToken(req)
     if (presented === undefined) return unauthorized('missing-token', extra)
-    const checked = check(presented)
+    const checked = await check(presented)
     const principal = checked.principal
     if (!principal) return unauthorized(checked.reason, extra)
 

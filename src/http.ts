@@ -61,7 +61,10 @@ try {
   setup = createAuthFromEnv(
     process.env,
     wikis.map((w) => w.name),
-    { logger: (msg) => log.error('token-file-error', { msg }) },
+    {
+      logger: (msg) => log.error('token-file-error', { msg }),
+      access: new Map(wikis.flatMap((w) => (w.access ? [[w.name, w.access] as const] : []))),
+    },
   )
 } catch (error) {
   fatal(error)

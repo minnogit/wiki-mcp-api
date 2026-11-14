@@ -91,6 +91,13 @@ WIKI_SSH_KEY=/etc/wiki-mcp/deploy_key
 MCP_HTTP_TOKENS_FILE=/etc/wiki-mcp/tokens.json
 # in alternativa (o in aggiunta) al file, il token unico legacy:
 # MCP_HTTP_TOKEN=<openssl rand -hex 32>
+# opzionale, in aggiunta: JWT Bearer da un IdP OIDC (es. Keycloak), vedi README principale
+# MCP_JWT_JWKS_URL=https://sso.example.com/realms/wiki/protocol/openid-connect/certs
+# MCP_JWT_ISSUER=https://sso.example.com/realms/wiki
+# MCP_JWT_AUDIENCE=wiki-mcp
+# MCP_JWT_GROUPS_CLAIM=realm_access.roles
+# MCP_JWT_WIKIS / MCP_JWT_PROPOSE valgono solo per le wiki senza `access` in wikis.json;
+# l'accesso per gruppo (read/propose) si dichiara per wiki in WIKI_CONFIG, vedi README principale
 MCP_HTTP_HOST=127.0.0.1
 MCP_HTTP_PORT=3000
 WIKI_PATH=/var/lib/wiki-mcp/checkout/wiki
@@ -378,7 +385,7 @@ Per confrontare il checkout con il remoto: `git -C /var/lib/wiki-mcp/checkout re
 | `il checkout ... non esiste e WIKI_REPO_URL non è impostato` | manca `WIKI_REPO_URL` in `sync.env`. |
 | `git fetch fallito ... branch inesistente` | `WIKI_BRANCH` non esiste nel remoto. |
 | `lock ... non ottenuto` | un'altra sincronizzazione è bloccata (rete lenta?). Cerca `git` in esecuzione con `ps`; il lock si libera da solo quando il processo termina. |
-| `wiki-mcp-http` esce subito con `Nessuna credenziale configurata` | né `MCP_HTTP_TOKENS_FILE` né `MCP_HTTP_TOKEN` in `http.env` (mancante o non leggibile da `wikimcp`). |
+| `wiki-mcp-http` esce subito con `Nessuna credenziale configurata` | né `MCP_HTTP_TOKENS_FILE`, né `MCP_HTTP_TOKEN`, né il JWT (`MCP_JWT_*`) in `http.env` (mancante o non leggibile da `wikimcp`). |
 | `wiki-mcp-http` esce con `File dei token non valido` | il file ha un errore (JSON, campo sconosciuto, wiki inesistente in `WIKI_CONFIG`): l'errore indica la voce. A runtime lo stesso errore non ferma il servizio, che tiene l'ultima versione valida. |
 | Un utente riceve `404` con il token giusto | la wiki non è tra le sue `wikis` (è voluto: è indistinguibile da una wiki inesistente). `list` mostra cosa è abilitato. |
 | Il server parte ma le pagine non ci sono | `WIKI_PATH` non punta a `<checkout>/wiki`, oppure la prima sincronizzazione non è mai riuscita. |
