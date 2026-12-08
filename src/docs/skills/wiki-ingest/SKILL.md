@@ -9,11 +9,15 @@ La wiki documenta <descrizione del dominio in una riga>. Tu possiedi e mantieni 
 
 **Non scrivere mai in `raw/`.** Se una sorgente va corretta, lo fa l'utente a mano.
 
+## Con o senza server MCP
+
+Ogni passo indica il tool del server `wiki-mcp-api` e, accanto, l'equivalente da file e shell. Se i tool `wiki*` non ci sono (cercali anche con `ToolSearch` prima di concludere che mancano) lavora sui file: `references/senza-mcp.md` ha la tabella completa e le garanzie che in quel caso sono tue (niente scritture in `raw/`, frontmatter valido, `log.md` solo in append).
+
 ## Procedura
 
-Per controllare tutta la cartella ("ci sono sorgenti nuove o cambiate?") usa `wikiListRaw`: restituisce path e checksum di tutte le sorgenti in una chiamata, ricorsivamente. Confrontali con `wiki/sources.md` invece di chiamare `wikiChecksum` file per file. Il path completo relativo a `raw/`, non il basename, identifica la sorgente in `fonti:`, in `sources.md` e nelle citazioni.
+Per controllare tutta la cartella ("ci sono sorgenti nuove o cambiate?") usa `wikiListRaw` (senza server: `find` + `sha256sum`, vedi `references/senza-mcp.md`): path e checksum di tutte le sorgenti in una chiamata, ricorsivamente. Confrontali con `wiki/sources.md` invece di calcolarli file per file. Il path completo relativo a `raw/`, non il basename, identifica la sorgente in `fonti:`, in `sources.md` e nelle citazioni.
 
-1. **Checksum** della sorgente con `wikiChecksum` (primi 12 caratteri dello SHA256).
+1. **Checksum** della sorgente con `wikiChecksum`, oppure `sha256sum raw/<file> | cut -c1-12` (primi 12 caratteri dello SHA256).
 2. **Confronto con `sources.md`**, per **checksum** e non per path (i file possono essere spostati o rinominati):
    - nessuna riga con quel checksum: contenuto nuovo, procedi;
    - checksum presente con path diverso: con `wikiListRaw` verifica se **il vecchio path esiste ancora**:
@@ -21,12 +25,12 @@ Per controllare tutta la cartella ("ci sono sorgenti nuove o cambiate?") usa `wi
      - esiste ancora: **duplicato**. Non toccare `sources.md`: segnala i due path e chiedi se rimuoverne uno o registrarli entrambi (una riga per path);
    - checksum e path identici: "già processato". **Fermati**, a meno che l'utente dica "forza ingest";
    - path presente con checksum diverso: file aggiornato, procedi aggiornando quella riga.
-3. **Se è un aggiornamento**, isola il delta reale prima di rileggere tutto: `wikiRawDiff` con `filename` e `sinceChecksum` = checksum registrato in `sources.md`. Esiti senza diff (`unchanged`, `binary`, `untracked`, `no-git`, `baseline-not-found`): prova i comandi git a mano (`git log --oneline -- raw/file`, `git show <commit>:raw/file | sha256sum`, `git diff <commit> -- raw/file`) oppure leggi per intero. La baseline esiste solo se `raw/` è committato a fine di ogni ingest.
-4. **Leggi** con `wikiReadRaw` (o la sola parte cambiata, con contesto sufficiente).
+3. **Se è un aggiornamento**, isola il delta reale prima di rileggere tutto: `wikiRawDiff` con `filename` e `sinceChecksum` = checksum registrato in `sources.md`. Esiti senza diff (`unchanged`, `binary`, `untracked`, `no-git`, `baseline-not-found`), o assenza del server: usa i comandi git a mano (`git log --oneline -- raw/file`, `git show <commit>:raw/file | sha256sum`, `git diff <commit> -- raw/file`) oppure leggi per intero. La baseline esiste solo se `raw/` è committato a fine di ogni ingest.
+4. **Leggi** con `wikiReadRaw`, oppure il file in `raw/` (o la sola parte cambiata, con contesto sufficiente).
 5. **Discuti con l'utente** 3-7 punti chiave.
 6. **Decidi** quali pagine creare e quali aggiornare: privilegia l'aggiornamento di pagine esistenti ai duplicati.
-7. **Scrivi** con `wikiWritePage`: una pagina dedicata per ogni concetto nuovo; per le pagine impattate integra e segnala le contraddizioni in linea con `> ⚠ Contraddizione: ...`; aggiorna i collegamenti in entrambe le direzioni. Formato e regole: `references/convenzioni-pagine.md`.
-8. **Aggiorna `sources.md` e `index.md`** (formati in `references/registri.md`) e **appendi a `log.md`** con `wikiAppendLog`.
+7. **Scrivi** con `wikiWritePage`, oppure il file in `wiki/` (rileggilo per controllare il frontmatter): una pagina dedicata per ogni concetto nuovo; per le pagine impattate integra e segnala le contraddizioni in linea con `> ⚠ Contraddizione: ...`; aggiorna i collegamenti in entrambe le direzioni. Formato e regole: `references/convenzioni-pagine.md`.
+8. **Aggiorna `sources.md` e `index.md`** (formati in `references/registri.md`) e **appendi a `log.md`** con `wikiAppendLog`, oppure accodando al file con l'intestazione prescritta.
 9. **Riassumi** all'utente in 5-10 righe.
 
 ## Quando fermarti e chiedere

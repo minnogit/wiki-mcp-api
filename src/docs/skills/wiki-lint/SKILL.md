@@ -5,6 +5,8 @@ description: Controlla la salute della wiki di <dominio> (contraddizioni, pagine
 
 # Lint della wiki di <dominio>
 
+Senza il server MCP (tool `wiki*` assenti, cercali anche con `ToolSearch`) usa le equivalenze di `wiki-ingest/references/senza-mcp.md`: la sezione «Link, orfani e link rotti» sostituisce `wikiGraph`, `find` + `sha256sum` sostituiscono `wikiListRaw`. Il lint senza server è più laborioso: coppie da collegare, contraddizioni e lacune richiedono la lettura delle pagine.
+
 Strumenti: `wikiListPages` (frontmatter di tutte le pagine), `wikiGraph` (mappa dei link), `wikiStatus` (conteggi per `tipo`/`stato`, ultimo aggiornamento), `wikiListRaw` (path e checksum delle sorgenti, una chiamata ricorsiva).
 
 Controlla:
@@ -25,10 +27,10 @@ Controlla:
 
 ## Esito
 
-Report sintetico in `analisi/lint-YYYY-MM-DD.md` (`tipo: analisi`) con `wikiWritePage`, e voce in `log.md` con `wikiAppendLog`:
+Report sintetico in `analisi/lint-YYYY-MM-DD.md` (`tipo: analisi`) con `wikiWritePage` (o il file in `wiki/`), e voce in `log.md` con `wikiAppendLog` (o accodando al file):
 
 ```
 ## [YYYY-MM-DD] lint | <titolo breve>
 ```
 
-**Non correggere nulla automaticamente.** Proponi all'utente cosa sistemare e aspetta la sua scelta. Senza i tool di scrittura (HTTP) restituisci il report nella risposta.
+**Non correggere nulla automaticamente.** Proponi all'utente cosa sistemare e aspetta la sua scelta. Se non puoi scrivere (server in sola lettura) restituisci il report nella risposta.

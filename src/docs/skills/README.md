@@ -9,6 +9,7 @@ Set di tre skill **generiche** (`wiki-ingest`, `wiki-query`, `wiki-lint`) per un
 3. Sostituisci i segnaposto `<...>` (dominio, tassonomia, esempi, fonti) e riscrivi la `description` con i trigger reali del tuo dominio: è ciò che il client legge per decidere se caricare la skill.
 4. Indica la cartella al server con `WIKI_SKILLS_PATH` (wiki singola) o `skillsPath` (voce di `WIKI_CONFIG`). Vedi «Skill» nel README.
 5. Accorcia il `CLAUDE.md` della wiki in modo che rimandi alle skill (tabella trigger → skill), così i workflow hanno una sola fonte.
+6. Aggiungi al `CLAUDE.md` la sezione «Strumenti: con o senza il server MCP» (nel template `src/docs/CLAUDE.md`) e adatta `wiki-ingest/references/senza-mcp.md`: le istruzioni devono valere anche quando la wiki è aperta senza il server.
 
 ## Cosa è generico e cosa no
 
