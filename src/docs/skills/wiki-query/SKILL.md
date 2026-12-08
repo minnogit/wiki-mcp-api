@@ -17,7 +17,7 @@ I passi citano i tool del server `wiki-mcp-api` e, dove serve, l'equivalente da 
 
 ## Archiviare la risposta
 
-**Proponi** una delle tre strade: nuova pagina in `analisi/`, sezione aggiuntiva di una pagina esistente, oppure niente. Non scrivere senza il consenso dell'utente. Se accetta serve poter scrivere (`wikiWritePage` e `wikiAppendLog`, oppure i file di `wiki/` direttamente); su un server in sola lettura (HTTP) descrivi cosa andrebbe scritto. Formato: skill `wiki-ingest`, `references/convenzioni-pagine.md`. Poi appendi a `log.md`:
+**Proponi** una delle tre strade: nuova pagina in `analisi/`, sezione aggiuntiva di una pagina esistente, oppure niente. Non scrivere senza il consenso dell'utente. Se accetta serve poter scrivere (`wikiWritePage` e `wikiAppendLog`, oppure i file di `wiki/` direttamente); se i tool di scrittura mancano o rifiutano per permesso (server remoto in sola lettura) descrivi cosa andrebbe scritto, o proponilo con `wikiProposePage` se c'è. Formato: skill `wiki-ingest`, `references/convenzioni-pagine.md`. Poi appendi a `log.md`:
 
 ```
 ## [YYYY-MM-DD] query | breve titolo della domanda

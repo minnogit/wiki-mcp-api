@@ -31,6 +31,9 @@ Per controllare tutta la cartella ("ci sono sorgenti nuove o cambiate?") usa `wi
 6. **Decidi** quali pagine creare e quali aggiornare: privilegia l'aggiornamento di pagine esistenti ai duplicati.
 7. **Scrivi** con `wikiWritePage`, oppure il file in `wiki/` (rileggilo per controllare il frontmatter): una pagina dedicata per ogni concetto nuovo; per le pagine impattate integra e segnala le contraddizioni in linea con `> ⚠ Contraddizione: ...`; aggiorna i collegamenti in entrambe le direzioni. Formato e regole: `references/convenzioni-pagine.md`.
 8. **Aggiorna `sources.md` e `index.md`** (formati in `references/registri.md`) e **appendi a `log.md`** con `wikiAppendLog`, oppure accodando al file con l'intestazione prescritta.
+
+   Con il server MCP puoi chiudere i passi 7-8 in una chiamata sola: `wikiWritePages` con tutte le pagine (nuove e modificate, `sources.md`, `index.md`) e la voce di log in `logEntry`. Per ogni pagina già esistente passa `baseChecksum` = il campo `checksum` di `wikiReadPage`: se la pagina è cambiata nel frattempo la risposta è `conflict` e non viene scritto nulla, quindi rileggi e rifai la modifica. Sul server remoto (HTTP con scrittura) `baseChecksum` è obbligatorio per le pagine esistenti e la chiamata è un commit unico.
+
 9. **Riassumi** all'utente in 5-10 righe.
 
 ## Quando fermarti e chiedere

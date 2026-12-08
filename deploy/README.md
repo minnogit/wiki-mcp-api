@@ -1,6 +1,6 @@
 # Deploy su un server remoto
 
-Questa cartella contiene quanto serve per far girare il server MCP HTTP (`src/http.ts`, sola lettura) su una macchina Linux e tenere la wiki aggiornata partendo da git. Il codice del server non cambia: qui ci sono solo script, unit systemd, un Dockerfile e un receiver di webhook opzionale.
+Questa cartella contiene quanto serve per far girare il server MCP HTTP (`src/http.ts`) su una macchina Linux e tenere la wiki aggiornata partendo da git. Il codice del server non cambia: qui ci sono solo script, unit systemd, un Dockerfile e un receiver di webhook opzionale.
 
 ## Architettura
 
@@ -19,7 +19,7 @@ Questa cartella contiene quanto serve per far girare il server MCP HTTP (`src/ht
 ```
 
 - **Git è l'unico canale.** La wiki si scrive in locale (con il server MCP stdio, che ha i tool di scrittura), si fa commit e push. Il server remoto non riceve mai contenuti in altro modo e non ha tool di scrittura.
-- **Il checkout è di sola lettura.** `sync-wiki.sh` fa `git fetch` + `git reset --hard origin/main`, mai un merge: eventuali modifiche locali sul server vengono scartate e il checkout converge sempre al remoto, anche dopo un force-push. Il checkout è scritto dall'utente `wikisync`; il server gira come `wikimcp` e lo vede con `ReadOnlyPaths`.
+- **Il checkout è di sola lettura.** `sync-wiki.sh` fa `git fetch` + `git reset --hard origin/main`, mai un merge: eventuali modifiche locali sul server vengono scartate e il checkout converge sempre al remoto, anche dopo un force-push. Il checkout è scritto dall'utente `wikisync`; il server gira come `wikimcp` e lo vede con `ReadOnlyPaths`. Questo resta vero anche con la scrittura remota (`writes`): il server non scrive mai il checkout, fa commit sul repo con l'API di GitHub, e il commit arriva al checkout per la stessa strada di ogni altra modifica.
 - **Il timer è la base, il webhook un acceleratore.** Il timer sincronizza ogni 90 secondi circa (con jitter) e basta da solo. Il webhook, se lo attivi, riduce il ritardo a pochi secondi; se salta, il timer rimedia.
 - **Flusso:** committo e pusho da locale, entro un paio di minuti (pochi secondi col webhook) il remoto ha le stesse pagine.
 - Per default il checkout è sparse e contiene solo `wiki/`. `raw/` si porta solo se serve (`WIKI_INCLUDE_RAW=true`), tipicamente insieme a `MCP_HTTP_EXPOSE_RAW=true`: vedi la sezione «Accesso remoto» del README principale.
@@ -231,11 +231,11 @@ Una sola istanza serve più wiki (`WIKI_CONFIG`, vedi README principale). Dal la
 
 Il reverse proxy non cambia (stessa porta). I client usano `https://wiki.example.com/mcp/<name>`. Con i token per utente (`MCP_HTTP_TOKENS_FILE`) ogni token vede solo le wiki che gli sono abilitate; il token unico legacy vale per tutte, quindi con wiki a riservatezza diversa non usarlo. Il Dockerfile resta com'è: `WIKI_PATH`/`RAW_PATH` impostate nell'immagine vengono semplicemente ignorate quando `WIKI_CONFIG` è presente.
 
-## Proposte di modifica da remoto (token GitHub)
+## Scritture e proposte da remoto (token GitHub)
 
-Se una wiki abilita `proposals` in `wikis.json` (vedi «Proposte di modifica da remoto» nel README principale), il server apre pull request sul repo della wiki. Serve un **token GitHub dedicato**, diverso dalla deploy key del sync: la deploy key resta di sola lettura e serve solo a `wiki-sync`; il token è un'altra credenziale, con un altro scopo, e va tenuta a parte.
+Se una wiki abilita `writes` o `proposals` in `wikis.json` (vedi «Scrittura remota» e «Proposte di modifica da remoto» nel README principale), il server fa commit (scritture) o apre pull request (proposte) sul repo della wiki. Serve un **token GitHub dedicato**, diverso dalla deploy key del sync: la deploy key resta di sola lettura e serve solo a `wiki-sync`; il token è un'altra credenziale, con un altro scopo, e va tenuta a parte.
 
-1. Crea un account (o una GitHub App) per il bot e un **fine-grained personal access token** limitato al solo repo della wiki, con **Contents: Read and write** e **Pull requests: Read and write**, e scadenza breve.
+1. Crea un account (o una GitHub App) per il bot e un **fine-grained personal access token** limitato al solo repo della wiki, con **Contents: Read and write** (scritture e proposte) e **Pull requests: Read and write** (solo se ci sono le proposte), e scadenza breve.
 2. Mettilo in `/etc/wiki-mcp/http.env`, con il nome indicato da `tokenEnv` (default `GITHUB_TOKEN`). Il file contiene ora un segreto di scrittura: permessi stretti, leggibile solo da root e dal gruppo del servizio.
 
 ```bash
@@ -248,8 +248,9 @@ sudo chown root:wikimcp /etc/wiki-mcp/http.env && sudo chmod 0600 /etc/wiki-mcp/
 ```
 
    `EnvironmentFile=` lo legge systemd (come root) prima di avviare il processo come `wikimcp`: lo `0600` basta e il servizio non ha bisogno di leggere il file. Se invece usi `0640 root:wikimcp` per altre ragioni va bene, ma niente `others`. Non copiare il token in unit, nel `wikis.json` o nel repo. Con Docker passalo con `env_file` o un secret, non con `environment:` nel compose committato.
-3. Nel `wikis.json` indica `proposals.repo`, `baseBranch` (lo stesso seguito dal sync, `WIKI_BRANCH`) e `pathPrefix` (la cartella delle pagine dentro il repo: se `WIKI_PATH` è `<checkout>/wiki` è `wiki/`, che è il default). Poi `sudo systemctl restart wiki-mcp-http.service`: il log di avvio dice `wikiProposePage attivo` per ogni wiki abilitata. Se la variabile manca, il servizio non parte e l'errore la nomina.
-4. Dai il permesso ai singoli token: `node dist/cli/token.js create --user alice --wikis hr --propose hr`. Senza `--propose` nessuno può proporre.
+3. Nel `wikis.json` indica il blocco `github`: `repo`, `branch` (lo stesso seguito dal sync, `WIKI_BRANCH`) e `pathPrefix` (la cartella delle pagine dentro il repo: se `WIKI_PATH` è `<checkout>/wiki` è `wiki/`, che è il default); poi `writes: {}` e/o `proposals: {}`. Riavvia con `sudo systemctl restart wiki-mcp-http.service`: il log di avvio dice `scrittura attiva` e/o `wikiProposePage attivo` per ogni wiki abilitata. Se la variabile manca, il servizio non parte e l'errore la nomina.
+4. Dai il permesso ai singoli token: `node dist/cli/token.js create --user alice --wikis hr --write hr` (scrittura diretta) o `--propose hr` (proposte). Senza, nessuno scrive né propone.
+5. **Con `writes` attiva il webhook** (sezione 7): GitHub invia l'evento `push` anche per i commit fatti via API, quindi il checkout si riallinea in pochi secondi dopo ogni scrittura. Senza webhook funziona lo stesso (il timer passa ogni 90 secondi circa e nel frattempo il server mostra le pagine scritte da una copia in memoria), ma i client che leggono da altre repliche o dopo un riavvio vedono la versione vecchia più a lungo.
 
 **Rotazione.** Crea il nuovo token su GitHub, sostituisci il valore in `http.env`, `sudo systemctl restart wiki-mcp-http.service` (la variabile si legge solo all'avvio; il riavvio non perde dati: le sessioni MCP si riaprono), poi revoca il vecchio token. Se il token è trapelato revocalo subito su GitHub: le proposte si fermano con l'errore «il server non riesce ad accedere al repository delle proposte», le PR già aperte restano. Controlla anche i branch `proposta/...` e le PR aperte dal bot.
 
@@ -257,7 +258,7 @@ sudo chown root:wikimcp /etc/wiki-mcp/http.env && sudo chmod 0600 /etc/wiki-mcp/
 
 **Consigliato sul repo della wiki** (impostazioni GitHub, non del server):
 
-- *Branch protection* su `main`: PR obbligatoria con almeno una revisione approvata, nessun push diretto del bot (il bot scrive solo branch `proposta/...`). Senza protezione chiunque abbia scrittura sul repo può unire senza revisione.
+- *Branch protection* su `main`: PR obbligatoria con almeno una revisione approvata, nessun push diretto del bot (il bot scrive solo branch `proposta/...`). Senza protezione chiunque abbia scrittura sul repo può unire senza revisione. **Con `writes` questa regola blocca le scritture**: il bot deve poter aggiornare `main` direttamente, quindi va messo nella lista di eccezioni (bypass) della protezione o del ruleset, oppure si rinuncia a `writes` e si resta sulle proposte. Il tool, se il branch rifiuta il commit, risponde con un messaggio «branch protetto».
 - Un file `CODEOWNERS` che assegni la revisione delle pagine riservate (e di `.github/`) a chi ne è responsabile, con «Require review from Code Owners». Il server controlla solo che il proponente possa scrivere la pagina: la sostanza la giudica chi rivede.
 - Una regola sui nomi dei branch o un'azione che chiuda le PR di proposta rimaste ferme da troppo tempo: il tetto `maxOpenPulls` si libera solo quando le PR vengono chiuse o unite.
 - La rete in uscita del server deve poter raggiungere `api.github.com` (o il tuo `apiUrl`) in HTTPS; l'unit systemd esistente lo consente (`AF_INET`/`AF_INET6`).
