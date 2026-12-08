@@ -76,3 +76,31 @@ export function frontmatter(
     '---\n\n'
   )
 }
+
+const GITHUB_KEYS = new Set([
+  'repo',
+  'branch',
+  'pathPrefix',
+  'tokenEnv',
+  'botName',
+  'botEmail',
+  'apiUrl',
+])
+
+/**
+ * Da una configurazione «piatta» (repo, baseBranch, limiti...) ai blocchi di WIKI_CONFIG:
+ * `github` (repository, con `baseBranch` -> `branch`) e il blocco indicato (`proposals`/`writes`).
+ */
+export function repoBlocks(
+  flat: Record<string, unknown>,
+  block: 'proposals' | 'writes' = 'proposals',
+): Record<string, Record<string, unknown>> {
+  const github: Record<string, unknown> = {}
+  const rest: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(flat)) {
+    if (k === 'baseBranch') github.branch = v
+    else if (GITHUB_KEYS.has(k)) github[k] = v
+    else rest[k] = v
+  }
+  return { github, [block]: rest }
+}

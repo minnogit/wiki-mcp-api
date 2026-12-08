@@ -23,18 +23,31 @@ function isValidTimeZone(tz: string): boolean {
   }
 }
 
-/** Valori predefiniti delle proposte di modifica (vedi `ProposalsConfig`). */
-export const PROPOSAL_DEFAULTS = {
-  baseBranch: 'main',
+/** Valori predefiniti del blocco `github` (repository della wiki, condiviso da proposte e scritture). */
+export const GITHUB_DEFAULTS = {
+  branch: 'main',
   pathPrefix: 'wiki/',
   tokenEnv: 'GITHUB_TOKEN',
   botName: 'wiki-mcp-bot',
   botEmail: 'wiki-mcp-bot@users.noreply.github.com',
   apiUrl: 'https://api.github.com',
+} as const
+
+/** Valori predefiniti delle proposte di modifica (blocco `proposals`, vedi `ProposalsConfig`). */
+export const PROPOSAL_DEFAULTS = {
   maxContentChars: 100_000,
   maxRationaleChars: 1000,
   maxOpenPulls: 20,
   rateLimitMax: 10,
+  rateLimitWindowSeconds: 3600,
+} as const
+
+/** Valori predefiniti delle scritture remote (blocco `writes`, vedi `WritesConfig`). */
+export const WRITE_DEFAULTS = {
+  maxContentChars: 200_000,
+  maxFiles: 50,
+  maxLogEntryChars: 10_000,
+  rateLimitMax: 120,
   rateLimitWindowSeconds: 3600,
 } as const
 
@@ -61,21 +74,29 @@ function validApiUrl(value: string): boolean {
   }
 }
 
-const PROPOSALS_SCHEMA = z
+const rateLimit = (max: number, windowSeconds: number) => ({
+  rateLimitMax: z.number().int().min(1).max(10_000).default(max),
+  rateLimitWindowSeconds: z.number().int().min(1).max(86_400).default(windowSeconds),
+})
+
+// Il repository GitHub da cui viene la wiki servita: lo usano le proposte (branch + PR) e le
+// scritture remote (commit diretto sul branch). Si dichiara una volta sola per wiki.
+const GITHUB_SCHEMA = z
   .object({
     repo: z.string().regex(REPO_RE, 'deve avere la forma "proprietario/nome"'),
-    baseBranch: z
+    // Il branch che il sync (deploy/) porta sul server: base delle proposte, destinazione delle scritture.
+    branch: z
       .string()
       .regex(BRANCH_RE, 'non è un nome di branch valido')
       .refine(
         (v) => !v.includes('..') && !v.endsWith('/') && !v.endsWith('.lock'),
         'nome non valido',
       )
-      .default(PROPOSAL_DEFAULTS.baseBranch),
+      .default(GITHUB_DEFAULTS.branch),
     // Cartella della wiki dentro il repo ("" se le pagine stanno nella radice).
     pathPrefix: z
       .string()
-      .default(PROPOSAL_DEFAULTS.pathPrefix)
+      .default(GITHUB_DEFAULTS.pathPrefix)
       .transform((v) =>
         v
           .trim()
@@ -88,23 +109,19 @@ const PROPOSALS_SCHEMA = z
     tokenEnv: z
       .string()
       .regex(ENV_NAME_RE, "è il NOME di una variabile d'ambiente, non il token")
-      .default(PROPOSAL_DEFAULTS.tokenEnv),
+      .default(GITHUB_DEFAULTS.tokenEnv),
     botName: z
       .string()
       .min(1)
       .max(100)
       .regex(NO_CONTROL, 'caratteri non ammessi')
-      .default(PROPOSAL_DEFAULTS.botName),
+      .default(GITHUB_DEFAULTS.botName),
     botEmail: z
       .string()
       .min(3)
       .max(200)
       .regex(NO_CONTROL, 'caratteri non ammessi')
-      .default(PROPOSAL_DEFAULTS.botEmail),
-    labels: z
-      .array(z.string().min(1).max(50).regex(NO_CONTROL, 'caratteri non ammessi'))
-      .max(10)
-      .default([]),
+      .default(GITHUB_DEFAULTS.botEmail),
     apiUrl: z
       .string()
       .refine(
@@ -112,7 +129,19 @@ const PROPOSALS_SCHEMA = z
         'deve essere un URL https (http solo verso localhost), senza credenziali',
       )
       .transform((v) => v.replace(/\/+$/, ''))
-      .default(PROPOSAL_DEFAULTS.apiUrl),
+      .default(GITHUB_DEFAULTS.apiUrl),
+  })
+  .strict()
+
+/** Blocco `github` con i valori predefiniti applicati. Contiene il NOME della variabile del token, mai il token. */
+export type GitHubRepoConfig = z.output<typeof GITHUB_SCHEMA>
+
+const PROPOSALS_SCHEMA = z
+  .object({
+    labels: z
+      .array(z.string().min(1).max(50).regex(NO_CONTROL, 'caratteri non ammessi'))
+      .max(10)
+      .default([]),
     maxContentChars: z
       .number()
       .int()
@@ -127,22 +156,40 @@ const PROPOSALS_SCHEMA = z
       .default(PROPOSAL_DEFAULTS.maxRationaleChars),
     // Tetto alle PR di proposta aperte contemporaneamente (conteggio sul repo, max 100).
     maxOpenPulls: z.number().int().min(1).max(100).default(PROPOSAL_DEFAULTS.maxOpenPulls),
-    rateLimitMax: z.number().int().min(1).max(1000).default(PROPOSAL_DEFAULTS.rateLimitMax),
-    rateLimitWindowSeconds: z
+    ...rateLimit(PROPOSAL_DEFAULTS.rateLimitMax, PROPOSAL_DEFAULTS.rateLimitWindowSeconds),
+  })
+  .strict()
+
+const WRITES_SCHEMA = z
+  .object({
+    // Caratteri massimi di ciascun file scritto.
+    maxContentChars: z.number().int().min(100).max(900_000).default(WRITE_DEFAULTS.maxContentChars),
+    // File massimi in un solo commit (wikiWritePages).
+    maxFiles: z.number().int().min(1).max(500).default(WRITE_DEFAULTS.maxFiles),
+    maxLogEntryChars: z
       .number()
       .int()
-      .min(1)
-      .max(86_400)
-      .default(PROPOSAL_DEFAULTS.rateLimitWindowSeconds),
+      .min(100)
+      .max(100_000)
+      .default(WRITE_DEFAULTS.maxLogEntryChars),
+    ...rateLimit(WRITE_DEFAULTS.rateLimitMax, WRITE_DEFAULTS.rateLimitWindowSeconds),
   })
   .strict()
 
 /**
- * Proposte di modifica da remoto per una wiki (campo `proposals` di WIKI_CONFIG), con i valori
- * predefiniti già applicati. Contiene il NOME della variabile d'ambiente del token GitHub
- * (`tokenEnv`), mai il token.
+ * Proposte di modifica da remoto per una wiki: blocco `github` (repo, branch base, token...) più
+ * blocco `proposals` (limiti), uniti e con i valori predefiniti applicati. `baseBranch` è il
+ * `branch` del blocco `github`. Contiene il NOME della variabile d'ambiente del token, mai il token.
  */
-export type ProposalsConfig = z.output<typeof PROPOSALS_SCHEMA>
+export type ProposalsConfig = Omit<GitHubRepoConfig, 'branch'> & {
+  baseBranch: string
+} & z.output<typeof PROPOSALS_SCHEMA>
+
+/**
+ * Scritture remote per una wiki (commit diretto sul branch, vedi src/writes.ts): blocco `github`
+ * più blocco `writes` (limiti), uniti e con i valori predefiniti applicati.
+ */
+export type WritesConfig = GitHubRepoConfig & z.output<typeof WRITES_SCHEMA>
 
 const GROUP_ENTRY = z
   .string()
@@ -156,6 +203,8 @@ const ACCESS_SCHEMA = z
   .object({
     read: z.array(GROUP_ENTRY).default([]),
     propose: z.array(GROUP_ENTRY).default([]),
+    // Scrittura remota diretta (commit sul branch). Vale solo se il gruppo può anche leggere.
+    write: z.array(GROUP_ENTRY).default([]),
   })
   .strict()
 
@@ -164,7 +213,10 @@ const ACCESS_SCHEMA = z
  * Le voci sono nomi di gruppo (stringhe libere, non validate contro l'IdP) oppure `"*"`
  * (qualunque principal JWT autenticato).
  */
-export type WikiAccess = z.output<typeof ACCESS_SCHEMA>
+export type WikiAccess = Omit<z.output<typeof ACCESS_SCHEMA>, 'write'> & {
+  /** assente = nessuno (la config validata lo ha sempre, anche vuoto) */
+  write?: string[]
+}
 
 // `name` finisce nell'URL (`/mcp/<name>`): niente maiuscole, punti o altro che richieda escape.
 const WIKI_ENTRY_SCHEMA = z
@@ -180,10 +232,23 @@ const WIKI_ENTRY_SCHEMA = z
       .string()
       .refine(isValidTimeZone, 'non è un fuso IANA valido (es. "Europe/Rome")')
       .optional(),
+    github: GITHUB_SCHEMA.optional(),
     proposals: PROPOSALS_SCHEMA.optional(),
+    writes: WRITES_SCHEMA.optional(),
     access: ACCESS_SCHEMA.optional(),
   })
   .strict()
+  .superRefine((entry, ctx) => {
+    for (const field of ['proposals', 'writes'] as const) {
+      if (entry[field] && !entry.github) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [field],
+          message: `richiede il blocco "github" (repository della wiki)`,
+        })
+      }
+    }
+  })
 
 const WIKI_CONFIG_SCHEMA = z
   .array(WIKI_ENTRY_SCHEMA)
@@ -201,6 +266,14 @@ const WIKI_CONFIG_SCHEMA = z
       seen.add(entry.name)
     })
   })
+
+function proposalsConfig(
+  github: GitHubRepoConfig,
+  proposals: z.output<typeof PROPOSALS_SCHEMA>,
+): ProposalsConfig {
+  const { branch, ...repo } = github
+  return { ...repo, baseBranch: branch, ...proposals }
+}
 
 /**
  * Valida il contenuto (già parsato da JSON) di un file WIKI_CONFIG e lo trasforma in contesti.
@@ -221,7 +294,10 @@ export function parseWikiConfig(data: unknown, baseDir: string): WikiContext[] {
     ...(entry.skillsPath ? { skillsDir: path.resolve(baseDir, entry.skillsPath) } : {}),
     domain: entry.domain?.trim() || undefined,
     tz: entry.tz,
-    ...(entry.proposals ? { proposals: entry.proposals } : {}),
+    ...(entry.github && entry.proposals
+      ? { proposals: proposalsConfig(entry.github, entry.proposals) }
+      : {}),
+    ...(entry.github && entry.writes ? { writes: { ...entry.github, ...entry.writes } } : {}),
     ...(entry.access ? { access: entry.access } : {}),
   }))
 }

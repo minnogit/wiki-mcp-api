@@ -139,6 +139,7 @@ export class DeniedError extends Error {
  * - `rate-limited`: troppe proposte dello stesso principal nella finestra.
  * - `open-prs-limit`: troppe PR di proposta già aperte sul repo.
  * - `not-synced`: la pagina esiste sul repo ma non nel clone servito (sync in ritardo).
+ * - `write-not-allowed`: scrittura remota senza il permesso `write` per quella wiki.
  */
 export const DENIED_REASONS = [
   'visibility',
@@ -149,6 +150,7 @@ export const DENIED_REASONS = [
   'rate-limited',
   'open-prs-limit',
   'not-synced',
+  'write-not-allowed',
 ] as const
 export type DeniedReason = (typeof DENIED_REASONS)[number]
 
@@ -232,7 +234,28 @@ const ARG_REDUCERS: Record<string, Reducer> = {
   wikiRawDiff: (i) => ({ filename: str(i.filename), sinceChecksum: str(i.sinceChecksum, 40) }),
   wikiChecksum: (i) => ({ path: str(i.path) }),
   // Scrittura: solo dove e quanto, MAI il contenuto.
-  wikiWritePage: (i) => ({ path: str(i.path), contentLength: len(i.content) }),
+  wikiWritePage: (i) => ({
+    path: str(i.path),
+    contentLength: len(i.content),
+    baseChecksum: str(i.baseChecksum, 20),
+  }),
+  wikiWritePages: (i) => {
+    const pages = Array.isArray(i.pages) ? (i.pages as unknown[]) : []
+    const pathOf = (p: unknown) =>
+      typeof p === 'object' && p !== null ? (p as Record<string, unknown>).path : undefined
+    const lengthOf = (p: unknown) =>
+      typeof p === 'object' && p !== null ? len((p as Record<string, unknown>).content) : 0
+    return {
+      pageCount: pages.length,
+      paths: pages
+        .slice(0, 20)
+        .map((p) => str(pathOf(p)))
+        .filter((p) => p !== undefined),
+      contentLength: pages.reduce<number>((n, p) => n + (lengthOf(p) ?? 0), 0),
+      logEntryLength: len(i.logEntry),
+      messageLength: len(i.message),
+    }
+  },
   wikiAppendLog: (i) => ({ entryLength: len(i.entry) }),
   // Proposta remota: solo dove e quanto. L'azione (create/update), prUrl e branch arrivano da
   // `annotateAudit`. MAI contenuto o motivazione.

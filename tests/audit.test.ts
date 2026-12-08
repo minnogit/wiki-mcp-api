@@ -25,6 +25,7 @@ const alice: Principal = Object.freeze({
   groups: [],
   wikis: ['test'],
   propose: [],
+  write: [],
 })
 
 type Exec = (input: unknown, ctx: unknown) => Promise<unknown>

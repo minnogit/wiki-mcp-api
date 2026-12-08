@@ -5,7 +5,13 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { SignJWT, exportJWK, exportSPKI, generateKeyPair, type JWK, type CryptoKey } from 'jose'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { LEGACY_PRINCIPAL, canPropose, createAuthFromEnv, runWithPrincipal } from '../src/auth.js'
+import {
+  LEGACY_PRINCIPAL,
+  canPropose,
+  canWriteWiki,
+  createAuthFromEnv,
+  runWithPrincipal,
+} from '../src/auth.js'
 import { ConfigError, parseWikiConfig, type WikiAccess } from '../src/config.js'
 import { FailureRateLimiter, createRequestHandler } from '../src/http-auth.js'
 import { claimAt, looksLikeJwt } from '../src/jwt.js'
@@ -115,6 +121,7 @@ describe('JWT: verifica e mappatura sul Principal', () => {
       groups: ['hr'],
       wikis: '*',
       propose: [],
+      write: [],
     })
     expect(canPropose(r.principal!, 'hr')).toBe(false)
   })
@@ -414,6 +421,41 @@ describe('JWT su HTTP (end to end)', () => {
   })
 })
 
+describe('JWT: permesso write', () => {
+  it('MCP_JWT_WRITE dà la scrittura solo alle wiki indicate (sottoinsieme di MCP_JWT_WIKIS); il legacy mai', async () => {
+    const jwks = await jwksServer()
+    const e = { ...env(jwks), MCP_HTTP_TOKEN: LEGACY }
+    const none = createAuthFromEnv(e, ['hr', 'it']).authenticator
+    const some = createAuthFromEnv({ ...e, MCP_JWT_WRITE: 'hr' }, ['hr', 'it']).authenticator
+    const jwt = await mint()
+    expect(canWriteWiki((await none.verify!(jwt)).principal!, 'hr')).toBe(false)
+    expect(canWriteWiki((await some.verify!(jwt)).principal!, 'hr')).toBe(true)
+    expect(canWriteWiki((await some.verify!(jwt)).principal!, 'it')).toBe(false)
+    expect(canWriteWiki((await some.verify!(LEGACY)).principal!, 'hr')).toBe(false)
+    expect(() =>
+      createAuthFromEnv({ ...env(jwks), MCP_JWT_WIKIS: 'hr', MCP_JWT_WRITE: 'it' }, ['hr', 'it']),
+    ).toThrow(/MCP_JWT_WRITE/)
+    expect(() => createAuthFromEnv({ ...env(jwks), MCP_JWT_WRITE: 'fantasma' }, ['hr'])).toThrow(
+      ConfigError,
+    )
+  })
+
+  it('access.write per gruppo: vale solo con read; MCP_JWT_WRITE ignorata per quella wiki', async () => {
+    const auth = await accessAuth(
+      { hr: { read: ['lettori', 'editor'], propose: [], write: ['editor', 'esterni'] } },
+      { MCP_JWT_WRITE: '*' },
+    )
+    const writes = async (groups: string[]) =>
+      canWriteWiki(
+        (await auth.authenticator.verify!(await mint({ claims: { groups } }))).principal!,
+        'hr',
+      )
+    expect(await writes(['lettori'])).toBe(false)
+    expect(await writes(['editor'])).toBe(true)
+    expect(await writes(['esterni'])).toBe(false) // write senza read
+  })
+})
+
 // --- Accesso per gruppo (campo `access` di WIKI_CONFIG) ---
 
 type Policies = Record<string, WikiAccess>
@@ -476,7 +518,7 @@ describe('JWT: accesso per gruppo per wiki', () => {
     const auth = await accessAuth({ hr: { read: [], propose: [] } })
     expect(await rights(auth, ['admin', 'wiki-editors', 'x'])).toEqual({ read: [], propose: [] })
     const parsed = parseWikiConfig([{ name: 'hr', wikiPath: 'w', access: {} }], '/tmp')
-    expect(parsed[0].access).toEqual({ read: [], propose: [] })
+    expect(parsed[0].access).toEqual({ read: [], propose: [], write: [] })
   })
 
   it('wiki senza access: default di MCP_JWT_WIKIS / MCP_JWT_PROPOSE', async () => {
@@ -561,12 +603,13 @@ describe('WIKI_CONFIG: schema di access', () => {
     expect(parse({ read: ['a', '*'], propose: ['b'] })[0].access).toEqual({
       read: ['a', '*'],
       propose: ['b'],
+      write: [],
     })
     expect(parseWikiConfig([base], '/tmp')[0].access).toBeUndefined()
   })
 
   it.each([
-    ['chiave sconosciuta', { read: [], write: [] }],
+    ['chiave sconosciuta', { read: [], delete: [] }],
     ['read non è un array', { read: 'a' }],
     ['voce non stringa', { read: [1] }],
     ['voce vuota', { read: [''] }],

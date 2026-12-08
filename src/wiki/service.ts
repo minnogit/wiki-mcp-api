@@ -11,7 +11,7 @@ import { rankPages, substringMatches, type RankedPage } from './search-index.js'
 import { getWikiSource, type WikiSource } from './freshness.js'
 import { currentPrincipal, type Principal } from '../auth.js'
 import { log } from '../log.js'
-import type { ProposalsConfig, WikiAccess } from '../config.js'
+import type { ProposalsConfig, WikiAccess, WritesConfig } from '../config.js'
 import { markDenied, type DeniedReason } from '../audit.js'
 import {
   VISIBILITA,
@@ -77,6 +77,11 @@ export interface WikiContext {
    */
   proposals?: ProposalsConfig
   /**
+   * Scritture remote dirette (solo configurazione: le esegue `src/writes.ts` con commit sul repo,
+   * mai sul filesystem servito). Senza, i tool di scrittura non sono montati via HTTP.
+   */
+  writes?: WritesConfig
+  /**
    * Accesso per gruppo dei principal JWT (solo configurazione: il service non lo usa, lo applica
    * `src/jwt.ts` alla verifica del token). Senza, valgono MCP_JWT_WIKIS / MCP_JWT_PROPOSE.
    */
@@ -105,9 +110,43 @@ export interface Page {
   content: string
   links: string[]
   updatedAt: string
+  /** SHA256 dei byte del file, primi 12 caratteri (come wikiChecksum): è il `baseChecksum` delle scritture. */
+  checksum: string
 }
 
-export type PageMeta = Omit<Page, 'content' | 'links'> & { score?: number; snippet?: string }
+export type PageMeta = Omit<Page, 'content' | 'links' | 'checksum'> & {
+  score?: number
+  snippet?: string
+}
+
+/** Una pagina da scrivere: percorso relativo alla wiki, contenuto completo, versione letta. */
+export interface PageWrite {
+  path: string
+  content: string
+  /**
+   * Checksum della versione su cui si basa la modifica (dal campo `checksum` di wikiReadPage).
+   * In locale è facoltativo: se presente deve combaciare col file, altrimenti `WriteConflict`.
+   */
+  baseChecksum?: string
+}
+
+/** Pagine cambiate nel frattempo: la scrittura non è avvenuta. */
+export class WriteConflict extends Error {
+  constructor(
+    /** per ogni pagina in conflitto, il checksum attuale (`null` = la pagina non esiste) */
+    readonly conflicts: readonly { path: string; currentChecksum: string | null }[],
+  ) {
+    super(
+      `Pagine cambiate nel frattempo: ${conflicts.map((c) => c.path).join(', ')}. ` +
+        'Rileggile con wikiReadPage e riscrivile con il nuovo checksum come baseChecksum.',
+    )
+    this.name = 'WriteConflict'
+  }
+}
+
+export function sha12(bytes: Buffer | string): string {
+  return crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)
+}
 
 export interface SearchOpts {
   q?: string
@@ -214,7 +253,11 @@ async function parsePage(
   stat: fs.Stats,
   tz?: string,
 ): Promise<Page> {
-  const raw = await fsp.readFile(full, 'utf-8')
+  return parsePageBytes(relPath, await fsp.readFile(full), stat.mtimeMs, tz)
+}
+
+function parsePageBytes(relPath: string, bytes: Buffer, mtimeMs: number, tz?: string): Page {
+  const raw = bytes.toString('utf-8')
   const { data, content } = matter(raw) as { data: Record<string, unknown>; content: string }
   const stringOrUndefined = (v: unknown): string | undefined =>
     typeof v === 'string' ? v : undefined
@@ -241,7 +284,8 @@ async function parsePage(
     },
     content: content.trim(),
     links: extractLinks(content, relPath),
-    updatedAt: instantToDate(stat.mtimeMs, tz),
+    updatedAt: instantToDate(mtimeMs, tz),
+    checksum: sha12(bytes),
   }
 }
 
@@ -342,9 +386,11 @@ async function checksumIn(dir: string, relPath: string): Promise<string> {
     throw e
   }
   if (!st.isFile()) throw new Error(`File non trovato: ${relPath}`)
-  const buf = await fsp.readFile(full)
-  return crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12)
+  return sha12(await fsp.readFile(full))
 }
+
+// Validità di una voce della sovrapposizione se il checkout non si muove mai (sync fermo).
+const OVERLAY_TTL_MS = 10 * 60 * 1000
 
 export interface Graph {
   forward: Record<string, string[]>
@@ -379,6 +425,14 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 export interface WikiServiceOptions {
   /** Da dove leggere il principal per i permessi di pagina; default `currentPrincipal`. */
   principal?: () => Principal | undefined
+  now?: () => number
+}
+
+interface OverlayEntry {
+  page: Page
+  /** checksum del file nel checkout quando la voce è nata (`null` = non c'era) */
+  diskBaseline: string | null
+  expiresAt: number
 }
 
 /**
@@ -404,6 +458,68 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
   // eliminati vengono rimosse in getAllPages. Le Page condivise dalla cache sono da
   // trattare come immutabili (nessun consumer le muta mai in place).
   const pageCache = new Map<string, { key: string; page: Page }>()
+
+  // Sovrapposizione in memoria (scritture remote): pagine già committate sul repo che il checkout
+  // servito non ha ancora (il sync arriva dopo, vedi deploy/). Chi ha scritto deve rileggere
+  // subito la propria versione. Una voce vale finché il file nel checkout non cambia rispetto a
+  // quando è nata (il sync ha portato quel commit, o uno successivo), con una scadenza di
+  // sicurezza. Si inserisce sotto `loadAllPages`/`getPage`, quindi i filtri di visibilità valgono
+  // anche qui. Per processo: più repliche del server non la condividono.
+  const now = options.now ?? Date.now
+  const overlay = new Map<string, OverlayEntry>()
+
+  async function diskChecksum(relPath: string): Promise<string | null> {
+    try {
+      return await checksumIn(wikiDir, relPath)
+    } catch {
+      return null
+    }
+  }
+
+  async function refreshOverlay(): Promise<void> {
+    for (const [relPath, entry] of overlay) {
+      if ((await diskChecksum(relPath)) !== entry.diskBaseline) {
+        overlay.delete(relPath)
+      } else if (now() >= entry.expiresAt) {
+        overlay.delete(relPath)
+        log().warn('overlay-expired', {
+          msg: 'scrittura remota non ancora arrivata nel checkout dopo 10 minuti: il sync funziona?',
+          wiki: ctx.name,
+          page: relPath,
+        })
+      }
+    }
+  }
+
+  /**
+   * Registra pagine appena committate sul repo (o la versione del repo trovata su un conflitto),
+   * così le letture le vedono prima del sync. Solo per `src/writes.ts`.
+   */
+  async function rememberRemote(files: readonly { path: string; content: string }[]) {
+    for (const f of files) {
+      const full = path.resolve(wikiDir, f.path)
+      if (!full.startsWith(wikiDir + path.sep)) continue
+      const bytes = Buffer.from(f.content, 'utf-8')
+      const disk = await diskChecksum(f.path)
+      if (disk === sha12(bytes)) {
+        overlay.delete(f.path)
+        continue
+      }
+      overlay.set(f.path, {
+        page: parsePageBytes(f.path, bytes, now(), ctx.tz),
+        diskBaseline: disk,
+        expiresAt: now() + OVERLAY_TTL_MS,
+      })
+    }
+  }
+
+  /** Pagina per percorso: prima la sovrapposizione, poi il checkout. Lancia ENOENT come il filesystem. */
+  async function readPageAt(relPath: string, full: string): Promise<Page> {
+    if (overlay.size > 0) await refreshOverlay()
+    const over = overlay.get(relPath)
+    if (over) return over.page
+    return parsePageCached(relPath, full)
+  }
 
   async function parsePageCached(relPath: string, full: string): Promise<Page> {
     const stat = await fsp.stat(full)
@@ -435,7 +551,11 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
       }),
     )
     for (const key of pageCache.keys()) if (!seen.has(key)) pageCache.delete(key)
-    return pages
+    if (overlay.size === 0) return pages
+    await refreshOverlay()
+    const byPath = new Map(pages.map((p) => [p.path, p]))
+    for (const [relPath, entry] of overlay) byPath.set(relPath, entry.page)
+    return [...byPath.values()]
   }
 
   // Le pagine che il principal corrente può leggere. Il filtro si applica a ogni chiamata, per
@@ -462,7 +582,7 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
     if (!full.startsWith(wikiDir + path.sep)) return null
     let page: Page
     try {
-      page = await parsePageCached(relPath, full)
+      page = await readPageAt(relPath, full)
     } catch (e) {
       if (isEnoent(e)) return null
       throw e
@@ -496,10 +616,10 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
       return true
     })
 
-    if (!opts.q) return filtered.slice(0, topK).map(({ content, links, ...meta }) => meta)
+    if (!opts.q) return filtered.slice(0, topK).map(({ content, links, checksum, ...meta }) => meta)
 
     const toMeta = ({ page, snippet }: RankedPage<Page>, score?: number): PageMeta => {
-      const { content, links, ...meta } = page
+      const { content, links, checksum, ...meta } = page
       return { ...meta, ...(score === undefined ? {} : { score }), snippet }
     }
 
@@ -512,16 +632,74 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
     return ranked.slice(0, topK).map((r) => toMeta(r, r.score))
   }
 
+  // Scrittura LOCALE (solo stdio, fiducia piena: nessun controllo `canWrite`). La scrittura remota
+  // non passa mai di qui: fa un commit sul repo (src/writes.ts) e non tocca il checkout servito.
   // Restituisce gli avvisi non bloccanti della validazione (es. `gruppi` su pagina non riservata).
-  // Nessun controllo `canWrite` qui: la scrittura esiste solo su stdio (fiducia piena). La
-  // scrittura remota della PR successiva lo chiamerà con il principal della richiesta.
-  async function writePage(relPath: string, content: string): Promise<string[]> {
+  function localTarget(relPath: string): string {
     if (!relPath.endsWith('.md')) throw new Error('Solo file .md sono consentiti')
     const full = path.resolve(wikiDir, relPath)
     if (!full.startsWith(wikiDir + path.sep)) throw new Error('Path fuori dalla wiki directory')
+    return full
+  }
+
+  function checkBase(relPath: string, current: string | null, base: string | undefined): void {
+    if (base === undefined) return
+    if (!CHECKSUM_RE.test(base))
+      throw new Error('baseChecksum deve essere di 12 caratteri esadecimali')
+    if (current !== base.toLowerCase())
+      throw new WriteConflict([{ path: relPath, currentChecksum: current }])
+  }
+
+  async function writePage(
+    relPath: string,
+    content: string,
+    baseChecksum?: string,
+  ): Promise<string[]> {
+    const full = localTarget(relPath)
     const warnings = validateFrontmatter(relPath, content)
-    await withFileLock(full, () => fsp.writeFile(full, content, 'utf-8'))
+    await withFileLock(full, async () => {
+      // withFileLock crea il file vuoto se manca: un file vuoto vale «inesistente»
+      const bytes = await fsp.readFile(full)
+      checkBase(relPath, bytes.length === 0 ? null : sha12(bytes), baseChecksum)
+      await fsp.writeFile(full, content, 'utf-8')
+    })
     return warnings
+  }
+
+  /**
+   * Più pagine in una volta (stdio). Tutto viene validato e confrontato con i `baseChecksum` prima
+   * di scrivere qualunque file; poi si scrive un file alla volta, ciascuno sotto lock (in locale
+   * non c'è atomicità tra file: il commit lo fa chi usa il clone). `logEntry` va in coda a log.md.
+   */
+  async function writePages(
+    files: readonly PageWrite[],
+    logEntry?: string,
+  ): Promise<{ path: string; warnings: string[] }[]> {
+    if (files.length === 0) throw new Error('Nessuna pagina da scrivere')
+    const seen = new Set<string>()
+    const prepared = files.map((f) => {
+      const full = localTarget(f.path)
+      if (seen.has(full)) throw new Error(`Pagina ripetuta: ${f.path}`)
+      seen.add(full)
+      if (path.relative(wikiDir, full) === 'log.md')
+        throw new Error('log.md si aggiorna solo in coda (logEntry / wikiAppendLog)')
+      return { ...f, full, warnings: validateFrontmatter(f.path, f.content) }
+    })
+    const conflicts: { path: string; currentChecksum: string | null }[] = []
+    for (const f of prepared) {
+      if (f.baseChecksum === undefined) continue
+      const current = await diskChecksum(f.path)
+      try {
+        checkBase(f.path, current, f.baseChecksum)
+      } catch (e) {
+        if (!(e instanceof WriteConflict)) throw e
+        conflicts.push(...e.conflicts)
+      }
+    }
+    if (conflicts.length > 0) throw new WriteConflict(conflicts)
+    for (const f of prepared) await writePage(f.path, f.content, f.baseChecksum)
+    if (logEntry !== undefined) await appendLog(logEntry)
+    return prepared.map((f) => ({ path: f.path, warnings: f.warnings }))
   }
 
   // Stato di `relPath` per una proposta di modifica: serve a `src/proposals.ts` per decidere
@@ -533,7 +711,7 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
       return { kind: 'forbidden', reason: 'path-not-allowed' }
     let page: Page
     try {
-      page = await parsePageCached(relPath, full)
+      page = await readPageAt(relPath, full)
     } catch (e) {
       const code = (e as NodeJS.ErrnoException)?.code
       if (isEnoent(e)) return { kind: 'missing' }
@@ -698,12 +876,13 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
     const r = rawDir ? path.resolve(rawDir, relPath) : undefined
     // Una pagina nascosta non deve rivelare esistenza né hash: si comporta come se in wiki/ non ci
     // fosse (si passa a raw/, poi «File non trovato», come per un file inesistente).
-    if (
-      w.startsWith(wikiDir + path.sep) &&
-      (await exists(w)) &&
-      (!relPath.endsWith('.md') || (await getPage(relPath)) !== null)
-    )
+    if (w.startsWith(wikiDir + path.sep) && relPath.endsWith('.md')) {
+      // la pagina vista dai tool (sovrapposizione compresa), se visibile
+      const page = await getPage(relPath)
+      if (page) return page.checksum
+    } else if (w.startsWith(wikiDir + path.sep) && (await exists(w))) {
       return checksumIn(wikiDir, relPath)
+    }
     if (rawDir && r?.startsWith(rawDir + path.sep) && (await exists(r)))
       return checksumIn(rawDir, relPath)
     throw new Error(`File non trovato: ${relPath}`)
@@ -768,6 +947,8 @@ export function createWikiService(ctx: WikiContext, options: WikiServiceOptions 
     getPage,
     searchPages,
     writePage,
+    writePages,
+    rememberRemote,
     proposalTarget,
     appendLog,
     listRaw,

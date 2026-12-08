@@ -90,6 +90,8 @@ const GITHUB_MESSAGES: Record<GitHubErrorKind, string> = {
   auth: 'Il server non riesce ad accedere al repository delle proposte: avvisa chi lo gestisce.',
   'not-found': 'Repository o branch delle proposte non trovato: avvisa chi gestisce il server.',
   conflict: 'La pagina è cambiata nel frattempo: rileggila e riproponi la modifica.',
+  protected:
+    'Il branch del repository è protetto e rifiuta la proposta: avvisa chi gestisce il server.',
   validation: 'GitHub ha rifiutato la proposta.',
   'rate-limit': 'GitHub sta limitando le richieste: riprova più tardi.',
   timeout: 'GitHub non ha risposto in tempo: riprova più tardi.',

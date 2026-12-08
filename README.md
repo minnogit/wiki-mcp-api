@@ -1,6 +1,6 @@
 # wiki-mcp-api
 
-Server MCP (Model Context Protocol) che espone la wiki di dominio LLM Wiki agli agenti AI (Claude, OpenCode, ecc.) tramite stdio (locale, lettura+scrittura) o HTTP (remoto, sola lettura). Una sola istanza può servire più wiki, ciascuna con la propria cartella e il proprio endpoint (vedi «Più wiki»).
+Server MCP (Model Context Protocol) che espone la wiki di dominio LLM Wiki agli agenti AI (Claude, OpenCode, ecc.) tramite stdio (locale, lettura+scrittura) o HTTP (remoto: lettura e, se la wiki lo abilita, scrittura tramite commit sul repository della wiki). Una sola istanza può servire più wiki, ciascuna con la propria cartella e il proprio endpoint (vedi «Più wiki»).
 
 ## Descrizione
 
@@ -9,9 +9,10 @@ Il server è domain-agnostic: il contenuto della wiki e il dominio che documenta
 | Tool | Uso |
 | --- | --- |
 | `wikiSearch` | Ricerca full-text nella wiki (senza accenti, stemming italiano, frasi tra virgolette, refusi lievi) |
-| `wikiReadPage` | Legge una pagina della wiki |
+| `wikiReadPage` | Legge una pagina della wiki; il campo `checksum` identifica la versione letta (è il `baseChecksum` delle scritture) |
 | `wikiListPages` | Elenca le pagine disponibili |
-| `wikiWritePage` | Scrive una pagina (solo in `wiki/`) |
+| `wikiWritePage` | Scrive una pagina (solo in `wiki/`), con `baseChecksum` facoltativo contro le sovrascritture |
+| `wikiWritePages` | Scrive più pagine in una volta, con una voce di log facoltativa (chiusura di un ingest); da remoto è un solo commit |
 | `wikiAppendLog` | Aggiunge una riga di log all'ingest |
 | `wikiListRaw` | Elenca i file sorgente grezzi (`raw/`) |
 | `wikiReadRaw` | Legge un file sorgente grezzo (read-only) |
@@ -70,7 +71,10 @@ WIKI_CONFIG=/percorso/wikis.json
 | `domain` | no | riga di dominio per le `instructions` (come `WIKI_DOMAIN`) |
 | `tz` | no | fuso IANA (come `WIKI_TZ`) |
 | `skillsPath` | no | cartella delle skill (come `WIKI_SKILLS_PATH`). Vedi «Skill» |
+| `github` | con `writes` o `proposals` | repository GitHub da cui viene la wiki servita (`repo`, `branch`, `pathPrefix`, `tokenEnv`, identità del bot, `apiUrl`): si dichiara una volta e lo usano sia le scritture sia le proposte. Vedi «Scrittura remota» |
+| `writes` | no | abilita su HTTP `wikiWritePage`, `wikiWritePages` e `wikiAppendLog` come commit diretti sul repo, per chi ha il permesso `write`. Vedi «Scrittura remota». Senza, da remoto la wiki è di sola lettura |
 | `proposals` | no | abilita `wikiProposePage` su HTTP per questa wiki: proposte di modifica come pull request GitHub. Vedi «Proposte di modifica da remoto». Senza, il tool non esiste per quella wiki |
+| `access` | no | accesso per gruppo dei JWT: `read`, `propose`, `write`. Vedi «JWT» |
 
 I percorsi relativi sono risolti rispetto alla cartella del file di configurazione, non alla cartella da cui parte il processo. Il file è validato all'avvio: nome non valido, nome duplicato, campo sconosciuto o fuso inesistente fanno terminare il processo con un messaggio che indica la voce sbagliata.
 
@@ -176,9 +180,12 @@ Aggiungi il server in `opencode.json` (globale in `~/.config/opencode/opencode.j
 }
 ```
 
-## Accesso remoto (sola lettura)
+## Accesso remoto
 
-Oltre allo stdio locale, il progetto espone un secondo entrypoint (`src/http.ts`) pensato per l'accesso da remoto, di sola lettura e limitato per default alle pagine della wiki: monta `wikiSearch`, `wikiReadPage`, `wikiListPages`, `wikiGraph` e `wikiStatus`. `wikiWritePage` e `wikiAppendLog` restano disponibili **solo** via stdio locale: chi accede da remoto non scrive mai sulla wiki servita. Può solo *proporre* modifiche, come pull request da rivedere, se la wiki lo abilita e il token ha il permesso (vedi «Proposte di modifica da remoto»).
+Oltre allo stdio locale, il progetto espone un secondo entrypoint (`src/http.ts`) pensato per l'accesso da remoto, limitato per default alle pagine della wiki: monta `wikiSearch`, `wikiReadPage`, `wikiListPages`, `wikiGraph` e `wikiStatus`. Il server HTTP **non scrive mai sui file che serve**. Una wiki può però abilitare due modi di modificarla da remoto, entrambi passando dal repository git della wiki:
+
+- **scrittura diretta** (`writes`): `wikiWritePage`, `wikiWritePages` e `wikiAppendLog` fanno un commit sul branch, per i token con il permesso `write` (vedi «Scrittura remota»);
+- **proposta** (`proposals`): `wikiProposePage` apre una pull request che una persona rivede, per i token con il permesso `propose` (vedi «Proposte di modifica da remoto»).
 
 I tool sulle sorgenti (`wikiListRaw`, `wikiReadRaw`, `wikiRawDiff`, `wikiChecksum`) non sono montati in HTTP. Servono all'INGEST, che è un lavoro locale, e da remoto darebbero accesso a tutto ciò che sta in `RAW_PATH` e, con `wikiRawDiff`, alla sua storia git. `wikiChecksum` ne fa parte perché controlla anche `raw/`: senza i tool di lettura resterebbe un modo per sapere se un file esiste e qual è il suo hash. Se `RAW_PATH` contiene solo materiale che può leggere chiunque abbia il token, `MCP_HTTP_EXPOSE_RAW=true` li monta anche in HTTP.
 
@@ -189,7 +196,7 @@ Configura in `.env`:
 - `MCP_HTTP_RATE_LIMIT_MAX` / `MCP_HTTP_RATE_LIMIT_WINDOW_SECONDS` — rate limit per IP sulle richieste con token errato o mancante: superati `MCP_HTTP_RATE_LIMIT_MAX` fallimenti (default `10`) nella finestra (default `60` secondi) il server risponde `429` con `Retry-After`, anche se la richiesta successiva avesse il token giusto, finché la finestra non scade. Il contatore è in memoria e per IP del peer: dietro un reverse proxy tutti i client risultano lo stesso IP (`X-Forwarded-For` non viene considerato), quindi conviene limitare anche sul proxy.
 - `MCP_HTTP_TOKENS_FILE` — file JSON dei token per utente (hash, gruppi, wiki abilitate), ricaricato da solo quando cambia: vedi «Token per utente» sotto.
 - `MCP_HTTP_TOKEN` — token Bearer unico («legacy»), valido per tutte le wiki. Si può usare da solo o insieme al file dei token. Il processo si rifiuta di avviarsi se non c'è nessuna credenziale (né questo, né `MCP_HTTP_TOKENS_FILE`, né il JWT). Genera un valore casuale, es. `openssl rand -hex 32`.
-- `MCP_JWT_JWKS_URL` **oppure** `MCP_JWT_PUBLIC_KEY_FILE` — abilita (opzionale) l'autenticazione con JWT Bearer, vedi «JWT (OIDC / Keycloak)» sotto. Esattamente una delle due; `MCP_JWT_ISSUER` è obbligatorio quando il JWT è abilitato. Altre: `MCP_JWT_AUDIENCE`, `MCP_JWT_GROUPS_CLAIM`, `MCP_JWT_USER_CLAIM`, `MCP_JWT_WIKIS`, `MCP_JWT_PROPOSE`.
+- `MCP_JWT_JWKS_URL` **oppure** `MCP_JWT_PUBLIC_KEY_FILE` — abilita (opzionale) l'autenticazione con JWT Bearer, vedi «JWT (OIDC / Keycloak)» sotto. Esattamente una delle due; `MCP_JWT_ISSUER` è obbligatorio quando il JWT è abilitato. Altre: `MCP_JWT_AUDIENCE`, `MCP_JWT_GROUPS_CLAIM`, `MCP_JWT_USER_CLAIM`, `MCP_JWT_WIKIS`, `MCP_JWT_PROPOSE`, `MCP_JWT_WRITE`.
 - `MCP_HTTP_EXPOSE_RAW` — se vale esattamente `true` monta in HTTP anche i tool sulle sorgenti, per le wiki che hanno una cartella raw (default: non montati). All'avvio il server dice se sono esposti.
 
 Avvio:
@@ -287,18 +294,19 @@ Opzionale, **in aggiunta** ai token per utente e al token legacy (che continuano
 | `MCP_JWT_USER_CLAIM` | `preferred_username` | claim con il nome utente; se manca si usa `sub` |
 | `MCP_JWT_WIKIS` | `*` | wiki abilitate ai JWT: elenco separato da virgole o `*`. Vale **solo per le wiki senza `access`** (vedi sotto) |
 | `MCP_JWT_PROPOSE` | vuoto (nessuna) | wiki per cui i JWT possono proporre modifiche (elenco o `*`). Vale **solo per le wiki senza `access`** |
+| `MCP_JWT_WRITE` | vuoto (nessuna) | wiki su cui i JWT possono scrivere direttamente (elenco o `*`, sottoinsieme di `MCP_JWT_WIKIS`). Vale **solo per le wiki senza `access`** |
 
 - **Sicurezza.** Solo algoritmi asimmetrici (RS/PS/ES 256-512, EdDSA): `none` e `HS*` sono rifiutati (nessuna *algorithm confusion*). Si verificano firma, `exp` (obbligatorio), `nbf`, `iss`, `aud`, con tolleranza di 30 secondi; `sub` è obbligatorio. Qualunque errore è un `401` identico agli altri, conta nel rate limit; JWKS non raggiungibile = rifiuto (fail-closed).
-- **Mappatura.** `Principal = { id: sub, user, groups, wikis, propose }`, con `wikis`/`propose` calcolati alla verifica del token dai suoi gruppi e dalla configurazione delle wiki (vedi «Accesso per gruppo»). Il gruppo `admin` ha la semantica di sempre per le pagine. Il token legacy non propone mai.
+- **Mappatura.** `Principal = { id: sub, user, groups, wikis, propose, write }`, con `wikis`/`propose`/`write` calcolati alla verifica del token dai suoi gruppi e dalla configurazione delle wiki (vedi «Accesso per gruppo»). Il gruppo `admin` ha la semantica di sempre per le pagine. Il token legacy non propone e non scrive mai.
 - **Accesso per gruppo (`access` in `WIKI_CONFIG`).** Ogni wiki può avere un blocco opzionale, valido solo per i principal JWT:
 
   ```json
   "access": { "read": ["wiki-readers", "wiki-editors"], "propose": ["wiki-editors"] }
   ```
 
-  Le voci sono nomi di gruppo (stringhe libere, non verificate contro l'IdP) oppure `"*"` (qualunque principal JWT autenticato). Schema rigoroso: solo `read` e `propose`, array di stringhe non vuote e senza spazi ai bordi; un campo sconosciuto o una forma errata impedisce l'avvio. Regole:
-  - la wiki è **leggibile** se un gruppo del token è in `read`; si può **proporre** solo se un gruppo è in `propose` **e** la wiki è anche leggibile (`propose` senza `read` non ha mai effetto);
-  - una wiki **con** `access` ignora `MCP_JWT_WIKIS` e `MCP_JWT_PROPOSE`; una wiki **senza** `access` si comporta come prima (quelle variabili e i loro default), quindi le installazioni esistenti non cambiano;
+  Le voci sono nomi di gruppo (stringhe libere, non verificate contro l'IdP) oppure `"*"` (qualunque principal JWT autenticato). Schema rigoroso: solo `read`, `propose` e `write`, array di stringhe non vuote e senza spazi ai bordi; un campo sconosciuto o una forma errata impedisce l'avvio. Regole:
+  - la wiki è **leggibile** se un gruppo del token è in `read`; si può **proporre** solo se un gruppo è in `propose` **e** la wiki è anche leggibile (`propose` senza `read` non ha mai effetto); lo stesso vale per **scrivere** con `write`;
+  - una wiki **con** `access` ignora `MCP_JWT_WIKIS`, `MCP_JWT_PROPOSE` e `MCP_JWT_WRITE`; una wiki **senza** `access` si comporta come prima (quelle variabili e i loro default), quindi le installazioni esistenti non cambiano;
   - `access` con liste vuote o assenti = nessuno (fail-closed); un gruppo sconosciuto non dà diritti;
   - **`admin` non dà accesso implicito alla wiki**: mantiene il suo significato per le *pagine* (vede le pagine riservate), ma per entrare in una wiki con `access` deve essere elencato in `read` come qualunque altro gruppo;
   - un JWT valido senza nessuna wiki leggibile si autentica, ma ogni `/mcp/<nome>` risponde la stessa `404` di una wiki inesistente (byte per byte), e l'evento `auth` ha `reason` `wiki-not-allowed`;
@@ -390,9 +398,109 @@ Per far girare il server su una macchina Linux (systemd o Docker) e tenere la wi
 
 Un agente **remoto** configura l'endpoint HTTP (`/mcp/<name>`) con il proprio token; un agente **locale** continua a usare solo la configurazione stdio (vedi sopra), che include già lettura e scrittura — non serve configurare entrambi i trasporti sulla stessa macchina.
 
+## Scrittura remota
+
+Un client remoto con il permesso `write` può creare e modificare pagine con gli stessi tool dello stdio: `wikiWritePage`, `wikiWritePages` e `wikiAppendLog`. Da remoto però non si scrive sul checkout servito (che è di sola lettura e che il sync riallinea al repo): ogni scrittura è un **commit sul branch del repository della wiki**, fatto con l'API git di GitHub. Il sync porta poi il commit al server, come ogni altra modifica.
+
+```text
+agente remoto ──wikiWritePages──▶ server MCP ──API git di GitHub──▶ commit su main
+      ▲                               │                                  │
+      └── wikiReadPage (sovrapposizione in memoria fino al sync)         │
+wiki servita ◀── sync (deploy/sync-wiki.sh, webhook push) ◀──────────────┘
+```
+
+### Come si scrive
+
+1. Si legge la pagina con `wikiReadPage`: la risposta ha un campo `checksum` (SHA256, 12 caratteri, come `wikiChecksum`).
+2. Si riscrive la pagina **intera** passando quel valore come `baseChecksum`. Per una pagina nuova `baseChecksum` si omette.
+3. Esiti:
+   - `{ success: true, commit, files: [{ path, checksum, action }] }`: `action` è `create`, `update` o `unchanged` (contenuto identico, nessun commit). Il `checksum` restituito è il `baseChecksum` della modifica successiva;
+   - `{ success: false, error: "conflict", conflicts: [{ path, currentChecksum }] }`: la pagina è cambiata nel frattempo, oppure esiste già e mancava `baseChecksum`, oppure `baseChecksum` indica una pagina che non esiste (`currentChecksum: null`). **Nessun file è stato scritto.** Si rilegge, si rifà la modifica sulla versione nuova e si riscrive;
+   - `{ success: false, error: "<messaggio>" }`: rifiuto (permesso, percorso, frontmatter, limiti) o errore di GitHub, con un messaggio fisso e senza dettagli interni.
+
+`wikiWritePages` scrive più pagine e, con `logEntry`, aggiunge la voce a `log.md` **nello stesso commit**: è il modo di chiudere un ingest. Se una sola pagina è in conflitto non si scrive nulla. `index.md`, `sources.md` e `overview.md` si scrivono come le altre pagine (con `baseChecksum`); `log.md` solo in coda (`logEntry` o `wikiAppendLog`, che non richiedono checksum).
+
+In stdio gli stessi tool scrivono sul clone locale; `baseChecksum` è facoltativo e, se presente, va confrontato col file.
+
+### Concorrenza
+
+Il confronto avviene sempre con il **branch**, non con il checkout, che può essere indietro di un sync. Il server legge tutti i file allo stesso commit del branch, controlla i `baseChecksum`, crea un commit con tutti i file e sposta il branch **senza forzare**. Se nel frattempo il branch è avanzato (un altro commit), rifà tutto sul nuovo stato: se i file in gioco non sono cambiati il commit passa, altrimenti è un `conflict`. Massimo 4 tentativi.
+
+### Rileggere subito ciò che si è scritto
+
+Fra il commit e il sync passano da pochi secondi (webhook) a un paio di minuti (timer). Nel frattempo il server tiene in memoria le pagine appena committate (**sovrapposizione**): `wikiReadPage`, ricerca, elenco, grafo e stato le vedono subito, con gli stessi filtri di visibilità delle pagine su disco. Su un `conflict` il server ci mette anche la versione del branch, così la rilettura mostra subito quella con cui confrontarsi, anche se il sync non è ancora passato. Una voce sparisce quando il file nel checkout cambia (il sync ha portato quel commit, o uno successivo); se dopo 10 minuti il checkout non si è mosso la voce scade e il log lo segnala (`overlay-expired`: il sync non sta funzionando). La sovrapposizione è per processo: più repliche del server non la condividono.
+
+### Configurazione
+
+```json
+[
+  {
+    "name": "hr",
+    "wikiPath": "/var/lib/wiki-mcp/checkout/wiki",
+    "github": {
+      "repo": "organizzazione/wiki-privata",
+      "branch": "main",
+      "pathPrefix": "wiki/",
+      "tokenEnv": "GITHUB_TOKEN"
+    },
+    "writes": {},
+    "access": { "read": ["wiki-readers", "wiki-editors"], "write": ["wiki-editors"] }
+  }
+]
+```
+
+| Campo di `github` | Default | Significato |
+| --- | --- | --- |
+| `repo` | (obbligatorio) | `proprietario/nome` del repository della wiki |
+| `branch` | `main` | il branch che il sync porta sul server: destinazione dei commit e base delle proposte |
+| `pathPrefix` | `wiki/` | cartella delle pagine **dentro il repo** (`""` se stanno nella radice) |
+| `tokenEnv` | `GITHUB_TOKEN` | **nome** della variabile d'ambiente con il token GitHub. Il token non va mai nel file di configurazione |
+| `botName`, `botEmail` | `wiki-mcp-bot`, `wiki-mcp-bot@users.noreply.github.com` | identità di autore e committer |
+| `apiUrl` | `https://api.github.com` | per GitHub Enterprise (`https://ghe.example.com/api/v3`); `http` solo verso localhost |
+
+| Campo di `writes` | Default | Significato |
+| --- | --- | --- |
+| `maxContentChars` | `200000` | caratteri massimi di ciascun file |
+| `maxFiles` | `50` | pagine massime in una chiamata a `wikiWritePages` |
+| `maxLogEntryChars` | `10000` | lunghezza massima della voce di log |
+| `rateLimitMax`, `rateLimitWindowSeconds` | `120`, `3600` | scritture per token nella finestra (contano anche i rifiuti) |
+
+Senza `writes` la wiki da remoto è di sola lettura; `writes` senza `github` è un errore di configurazione. Se manca la variabile del token il processo non parte. I tool sono elencati per tutti i client della wiki; chi non ha il permesso riceve un rifiuto.
+
+**Il token GitHub** deve poter scrivere i contenuti del repo: fine-grained token sul solo repo della wiki con **Contents: Read and write** (più **Pull requests: Read and write** se ci sono anche le proposte). **Il webhook `push` di [`deploy/README.md`](deploy/README.md) va attivato**: GitHub lo invia anche per i commit fatti via API, quindi il server si riallinea in pochi secondi dopo ogni scrittura, senza bisogno di altre chiamate.
+
+**Branch protetto.** Il commit diretto richiede che il bot possa aggiornare il branch. Se il branch richiede review o ha regole (ruleset) che lo vietano, GitHub rifiuta l'aggiornamento e il tool risponde con un messaggio dedicato («branch protetto»); il dettaglio è nel log del server (`write-failed`, `kind: protected`). Le strade sono due: concedere al bot un'eccezione alla protezione (bypass list del ruleset), oppure non usare `writes` e passare dalle proposte con revisione.
+
+### Permesso nel token: `write`
+
+```bash
+npm run token -- create --user alice --wikis hr,it --write hr --groups hr
+npm run token -- list      # colonna SCRIVE
+```
+
+Nel file dei token è il campo `write` (`["hr"]` oppure `"*"`), che deve stare dentro `wikis`. Assente = nessuna scrittura. Per i JWT: `access.write` per le wiki con `access`, `MCP_JWT_WRITE` per le altre. **Il token legacy non scrive mai.**
+
+### Controlli, nell'ordine
+
+1. **Permesso** `write` sulla wiki (`denied`, `write-not-allowed`), poi **rate limit** per token (`rate-limited`).
+2. **Percorso**: relativo, `.md`, niente traversal né segmenti nascosti, niente `log.md` (`path-not-allowed`, messaggio generico); poi pagine ripetute, dimensioni, formato di `baseChecksum`, **frontmatter** (stessa validazione dello stdio) (`invalid-content`).
+3. **Permessi di pagina sulla versione del branch**: una pagina che il token non può leggere vale **come inesistente** in tutti i controlli che seguono (con un `baseChecksum` dà lo stesso `conflict` con `currentChecksum: null` di una pagina che non c'è; l'audit registra `visibility`). Solo quando si arriverebbe a crearla viene rifiutata, con lo stesso messaggio di un percorso vietato.
+4. **Visibilità**: chi non è admin non cambia l'effetto di `visibilita`/`gruppi` di una pagina esistente, e crea una pagina riservata solo indicando un proprio gruppo (`visibility`).
+5. **Concorrenza**: `baseChecksum` contro il branch (`conflict`).
+6. **Commit** e aggiornamento del branch senza forzare.
+
+### Limiti noti
+
+- **Oracolo residuo sull'esistenza.** Chi ha `write` può distinguere un percorso libero da una pagina nascosta solo provando a *crearla*: la pagina libera viene creata davvero (un commit, nell'audit e nella storia del repo), quella nascosta è rifiutata come percorso vietato. Ogni altro tentativo (con `baseChecksum`, in un gruppo di pagine che va in conflitto) risponde allo stesso modo nei due casi.
+- **Più repliche.** La sovrapposizione è per processo: una replica diversa da quella che ha scritto vede la nuova versione solo dopo il sync.
+- **Branch protetto riconosciuto dal testo.** Il caso si riconosce dal messaggio di GitHub («Protected branch…», «…rule violation…»); se cambiasse, il tool risponderebbe con il messaggio generico «GitHub ha rifiutato la scrittura».
+- **Niente cancellazioni.** Non c'è un tool per eliminare una pagina.
+
+Il commit è del bot; il messaggio ha come oggetto quello passato in `message` (ridotto a una riga) o uno generato, l'elenco dei file e il trailer `Written-by: <utente> (<id del token>)`. Nell'audit: percorsi, lunghezze, presenza di `baseChecksum`, esito (`writeOutcome`: `committed`, `unchanged`, `conflict`) e SHA del commit, mai il contenuto. Metrica `wiki_mcp_writes_total{wiki,outcome}`.
+
 ## Proposte di modifica da remoto
 
-Un client remoto non scrive mai sulla wiki servita. Se la wiki lo abilita, può però **proporre** la creazione o la modifica di una pagina con il tool `wikiProposePage` (solo su HTTP, mai in stdio, dove c'è già `wikiWritePage`): il server crea su GitHub un branch con il file e apre una **pull request**. Il tool non fa mai merge.
+Per chi non deve scrivere direttamente, una wiki può abilitare le **proposte**: un client remoto con il permesso `propose` può proporre la creazione o la modifica di una pagina con il tool `wikiProposePage` (solo su HTTP, mai in stdio, dove c'è già `wikiWritePage`): il server crea su GitHub un branch con il file e apre una **pull request**. Il tool non fa mai merge.
 
 ```text
 agente remoto ──wikiProposePage──▶ server MCP ──API GitHub──▶ branch proposta/... + PR
@@ -407,39 +515,28 @@ wiki servita ◀── sync (deploy/sync-wiki.sh) ◀── merge su main ◀─
 
 ### Configurazione
 
-Campo `proposals` della voce della wiki in `WIKI_CONFIG` (validato con `.strict()`, errori all'avvio):
+Blocco `github` (il repository, vedi «Scrittura remota» per i campi) più blocco `proposals` (i limiti), nella voce della wiki in `WIKI_CONFIG` (validati con `.strict()`, errori all'avvio). La PR si apre verso il `branch` del blocco `github`:
 
 ```json
 [
   {
     "name": "hr",
     "wikiPath": "/var/lib/wiki-mcp/checkout/wiki",
-    "proposals": {
-      "repo": "organizzazione/wiki-privata",
-      "baseBranch": "main",
-      "pathPrefix": "wiki/",
-      "tokenEnv": "GITHUB_TOKEN",
-      "labels": ["proposta-mcp"]
-    }
+    "github": { "repo": "organizzazione/wiki-privata", "branch": "main" },
+    "proposals": { "labels": ["proposta-mcp"] }
   }
 ]
 ```
 
-| Campo | Default | Significato |
+| Campo di `proposals` | Default | Significato |
 | --- | --- | --- |
-| `repo` | (obbligatorio) | `proprietario/nome` del repository della wiki |
-| `baseBranch` | `main` | branch verso cui si apre la PR (quello che il sync segue) |
-| `pathPrefix` | `wiki/` | cartella delle pagine **dentro il repo** (`""` se stanno nella radice). Il path proposto, relativo alla wiki, ci si aggiunge davanti |
-| `tokenEnv` | `GITHUB_TOKEN` | **nome** della variabile d'ambiente che contiene il token GitHub. Il token non va mai nel file di configurazione |
-| `botName`, `botEmail` | `wiki-mcp-bot`, `wiki-mcp-bot@users.noreply.github.com` | identità di autore e committer dei commit |
 | `labels` | `[]` | etichette applicate alla PR (se l'applicazione fallisce la PR resta aperta e il server lo scrive nel log) |
-| `apiUrl` | `https://api.github.com` | per GitHub Enterprise (`https://ghe.example.com/api/v3`). `http` è ammesso solo verso localhost (finti server di prova) |
 | `maxContentChars` | `100000` | dimensione massima del contenuto proposto |
 | `maxRationaleChars` | `1000` | lunghezza massima della motivazione |
 | `maxOpenPulls` | `20` | tetto alle PR di proposta (branch `proposta/...`) aperte contemporaneamente: oltre, nuove proposte sono rifiutate finché non vengono riviste (conteggio sulle prime 100 PR aperte del repo) |
 | `rateLimitMax`, `rateLimitWindowSeconds` | `10`, `3600` | proposte per token (principal) nella finestra, in memoria, a finestra fissa |
 
-Una wiki **senza** `proposals` non monta il tool. Se `proposals` c'è ma la variabile indicata da `tokenEnv` manca o è vuota, il processo non parte (errore chiaro all'avvio, senza stampare valori). Lo stdio ignora `proposals`.
+Una wiki **senza** `proposals` non monta il tool; `proposals` senza `github` è un errore di configurazione. Se `proposals` c'è ma la variabile indicata da `tokenEnv` manca o è vuota, il processo non parte (errore chiaro all'avvio, senza stampare valori). Lo stdio ignora `proposals`.
 
 ### Permesso nel token: `propose`
 
@@ -532,7 +629,7 @@ Uno per ogni chiamata a un tool, di qualunque wiki. Lo produce un wrapper applic
 | `args` | solo campi non sensibili e corti (slug, path, filtri, `topK`); la query di `wikiSearch` troncata (`q`) con la lunghezza originale (`qLength`); per le scritture solo `path` e `contentLength`/`entryLength`, **mai il contenuto** |
 | `resultSize` | numero di elementi se il risultato è un elenco, altrimenti byte del risultato serializzato; assente in caso di errore |
 | `error` | solo con `error`: messaggio breve su una riga, senza stack né percorsi assoluti |
-| `reason` | solo con `denied`, da un vocabolario chiuso: `visibility` (pagina riservata, gruppo mancante; per le proposte anche tentativo di cambiare `visibilita`/`gruppi` senza essere admin), `visibility-invalid` (valore di `visibilita` sconosciuto, trattato come riservata) e, per `wikiProposePage`, `propose-not-allowed`, `path-not-allowed`, `invalid-content`, `rate-limited`, `open-prs-limit`, `not-synced`. Mai lo slug né i gruppi richiesti |
+| `reason` | solo con `denied`, da un vocabolario chiuso: `visibility` (pagina riservata, gruppo mancante; per le proposte anche tentativo di cambiare `visibilita`/`gruppi` senza essere admin), `visibility-invalid` (valore di `visibilita` sconosciuto, trattato come riservata) e, per `wikiProposePage`, `propose-not-allowed`, `path-not-allowed`, `invalid-content`, `rate-limited`, `open-prs-limit`, `not-synced`; per le scritture remote `write-not-allowed`, `path-not-allowed`, `invalid-content`, `rate-limited`. Mai lo slug né i gruppi richiesti |
 | `action`, `prUrl`, `prNumber`, `branch` | solo per `wikiProposePage`: azione (`create`/`update`) e identificativi della PR aperta (o, in caso di errore a metà, del branch). Mai contenuto, titolo o motivazione: negli `args` ci sono solo `path` e le lunghezze (`contentLength`, `rationaleLength`, `titleLength`) |
 
 ### Evento `auth`
@@ -578,6 +675,7 @@ Formato testo Prometheus, senza dipendenze, attivo solo con `MCP_METRICS_TOKEN`:
 | `wiki_mcp_http_requests_total` | `status` | counter (esclusa `/healthz`) |
 | `wiki_mcp_wiki_pages` | `wiki` | gauge, dalla cache del service |
 | `wiki_mcp_proposals_total` | `wiki`, `outcome` (`created`, `denied`, `error`) | counter, solo per le wiki con `proposals` |
+| `wiki_mcp_writes_total` | `wiki`, `outcome` (`committed`, `unchanged`, `conflict`, `denied`, `error`) | counter, solo per le wiki con `writes` |
 
 Le etichette vengono solo da insiemi chiusi (wiki configurate, tool registrati, motivi elencati sopra, codici di stato): mai utenti, slug o query. I contatori sono in memoria e ripartono da zero al riavvio, come vuole Prometheus.
 

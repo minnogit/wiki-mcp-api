@@ -1,5 +1,8 @@
-// Cliente GitHub minimale per le proposte di modifica: solo le chiamate REST che servono
-// (ref, branch, contents, pulls, labels), con `fetch` nativo e nessuna dipendenza. `apiUrl` è
+import { createHash } from 'node:crypto'
+
+// Cliente GitHub minimale per proposte e scritture remote: solo le chiamate REST che servono
+// (ref, branch, contents, pulls, labels; commit, tree e aggiornamento del ref per le scritture),
+// con `fetch` nativo e nessuna dipendenza. `apiUrl` è
 // configurabile (GitHub Enterprise, e il finto server dei test).
 //
 // Regole di sicurezza:
@@ -12,7 +15,8 @@
 export const GITHUB_ERROR_KINDS = [
   'auth', // 401/403 senza limite di frequenza: token mancante, scaduto o senza permessi
   'not-found', // 404: repository o branch inesistente (o token che non lo vede)
-  'conflict', // 409, o 422 su un file cambiato nel frattempo (sha non corrispondente)
+  'conflict', // 409, o 422 su un file cambiato nel frattempo (sha non corrispondente) o su un ref non fast-forward
+  'protected', // 403/422 per branch protetto o regole del repository: il commit diretto non è ammesso
   'validation', // altri 422: GitHub rifiuta la richiesta
   'rate-limit', // 429, o 403 con limite esaurito
   'timeout',
@@ -58,6 +62,17 @@ export interface RemoteFile {
   content: string
 }
 
+export interface RemoteFileWithChecksum extends RemoteFile {
+  /** SHA256 dei byte del file, primi 12 caratteri esadecimali (stessa definizione di wikiChecksum). */
+  checksum: string
+}
+
+/** Un file da scrivere in un commit: percorso nel repo e contenuto completo. */
+export interface TreeEntry {
+  path: string
+  content: string
+}
+
 export interface PullRequest {
   number: number
   url: string
@@ -66,10 +81,27 @@ export interface PullRequest {
 /** Segmenti di un percorso, codificati uno a uno (gli `/` restano separatori). */
 const encodePath = (p: string): string => p.split('/').map(encodeURIComponent).join('/')
 
-/** Parte dell'interfaccia usata da `src/proposals.ts`: i test sostituiscono l'intero oggetto. */
+/** Interfaccia usata da `src/proposals.ts` e `src/writes.ts`: i test sostituiscono l'intero oggetto. */
 export interface GitHubApi {
   getBranchSha(branch: string): Promise<string>
-  getFile(path: string, ref: string): Promise<RemoteFile | null>
+  getFile(path: string, ref: string): Promise<RemoteFileWithChecksum | null>
+  /** SHA del tree di un commit. */
+  getCommitTree(commitSha: string): Promise<string>
+  /** Nuovo tree = `baseTree` con questi file aggiunti o sostituiti; restituisce lo SHA. */
+  createTree(baseTree: string, entries: readonly TreeEntry[]): Promise<string>
+  /** Nuovo commit; restituisce lo SHA. */
+  createCommit(args: {
+    message: string
+    tree: string
+    parents: readonly string[]
+    author: GitIdentity
+    committer: GitIdentity
+  }): Promise<string>
+  /**
+   * Sposta il branch sul commit, senza forzare: se nel frattempo il branch è avanzato lancia
+   * `GitHubError` di tipo `conflict` (non fast-forward); se è protetto, di tipo `protected`.
+   */
+  updateBranch(branch: string, sha: string): Promise<void>
   createBranch(name: string, sha: string): Promise<void>
   putFile(args: {
     path: string
@@ -156,15 +188,28 @@ export function createGitHubClient(options: GitHubOptions): GitHubApi {
       (status === 403 &&
         (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(detail)))
     if (limited) return new GitHubError('rate-limit', status, msg)
+    // Branch protetto o ruleset: GitHub risponde 422 (o 403) con un messaggio che lo dice
+    // ("Protected branch update failed…", "Repository rule violations found…").
+    if ((status === 403 || status === 422) && /protected branch|rule violation/i.test(detail))
+      return new GitHubError('protected', status, msg)
     if (status === 401 || status === 403) return new GitHubError('auth', status, msg)
     if (status === 404) return new GitHubError('not-found', status, msg)
     if (status === 409) return new GitHubError('conflict', status, msg)
     if (status === 422) {
-      const conflict = /does not match|sha/i.test(detail)
+      // file cambiato (sha) o ref avanzato nel frattempo ("Update is not a fast forward")
+      const conflict = /does not match|sha|fast.forward/i.test(detail)
       return new GitHubError(conflict ? 'conflict' : 'validation', status, msg)
     }
     if (status >= 500) return new GitHubError('server', status, msg)
     return new GitHubError('protocol', status, msg)
+  }
+
+  // Contenuto base64 di contents/blob, solo se completo: encoding `base64` e lunghezza pari a `size`.
+  function decodeBase64(content: unknown, encoding: unknown, size?: number): Buffer | undefined {
+    if (typeof content !== 'string' || (encoding !== undefined && encoding !== 'base64'))
+      return undefined
+    const bytes = Buffer.from(content.replace(/\n/g, ''), 'base64')
+    return size === undefined || bytes.length === size ? bytes : undefined
   }
 
   const obj = (v: unknown): Record<string, unknown> =>
@@ -188,18 +233,63 @@ export function createGitHubClient(options: GitHubOptions): GitHubApi {
         ),
       )
       if (Object.keys(data).length === 0) return null
-      if (
-        typeof data.sha !== 'string' ||
-        typeof data.content !== 'string' ||
-        data.type !== 'file'
-      ) {
+      if (typeof data.sha !== 'string' || data.type !== 'file') {
         // una cartella (array) o un oggetto non file: non è una pagina
         throw new GitHubError('protocol', undefined, 'il percorso non è un file')
       }
+      const size = typeof data.size === 'number' ? data.size : undefined
+      let bytes = decodeBase64(data.content, data.encoding, size)
+      // Sopra 1 MB l'API contents restituisce `content` vuoto con `encoding: "none"`: decodificarlo
+      // come file vuoto farebbe perdere il contenuto alla scrittura successiva (log.md cresce
+      // sempre). Si legge il blob (fino a 100 MB); se nemmeno lì torna, si rifiuta.
+      if (!bytes) {
+        const blob = obj(await request('GET', `/git/blobs/${encodeURIComponent(data.sha)}`))
+        bytes = decodeBase64(blob.content, blob.encoding, size)
+        if (!bytes) throw new GitHubError('protocol', undefined, 'contenuto del file non leggibile')
+      }
       return {
         sha: data.sha,
-        content: Buffer.from(data.content.replace(/\n/g, ''), 'base64').toString('utf-8'),
+        content: bytes.toString('utf-8'),
+        checksum: createHash('sha256').update(bytes).digest('hex').slice(0, 12),
       }
+    },
+
+    async getCommitTree(commitSha) {
+      const data = obj(await request('GET', `/git/commits/${encodeURIComponent(commitSha)}`))
+      const tree = obj(data.tree).sha
+      if (typeof tree !== 'string')
+        throw new GitHubError('protocol', undefined, 'commit senza tree')
+      return tree
+    },
+
+    async createTree(baseTree, entries) {
+      const data = obj(
+        await request('POST', '/git/trees', {
+          base_tree: baseTree,
+          tree: entries.map((e) => ({
+            path: e.path,
+            mode: '100644',
+            type: 'blob',
+            content: e.content,
+          })),
+        }),
+      )
+      if (typeof data.sha !== 'string')
+        throw new GitHubError('protocol', undefined, 'tree senza sha')
+      return data.sha
+    },
+
+    async createCommit({ message, tree, parents, author, committer }) {
+      const data = obj(
+        await request('POST', '/git/commits', { message, tree, parents, author, committer }),
+      )
+      if (typeof data.sha !== 'string')
+        throw new GitHubError('protocol', undefined, 'commit senza sha')
+      return data.sha
+    },
+
+    async updateBranch(branch, sha) {
+      await request('PATCH', `/git/refs/heads/${encodePath(branch)}`, { sha, force: false })
     },
 
     async createBranch(name, sha) {

@@ -29,6 +29,11 @@ export interface Principal {
    * `wikis` (che dà la lettura). Vuoto = nessuna. Il token legacy non lo ha mai.
    */
   readonly propose: readonly string[] | '*'
+  /**
+   * Wiki su cui può scrivere direttamente da remoto (commit sul branch, src/writes.ts): permesso
+   * esplicito, efficace solo insieme all'accesso alla wiki. Vuoto = nessuna. Il legacy non lo ha mai.
+   */
+  readonly write: readonly string[] | '*'
 }
 
 /** Principal del token unico `MCP_HTTP_TOKEN`: accesso a tutte le wiki, nessun gruppo. */
@@ -38,6 +43,7 @@ export const LEGACY_PRINCIPAL: Principal = Object.freeze({
   groups: Object.freeze<string[]>([]),
   wikis: '*',
   propose: Object.freeze<string[]>([]),
+  write: Object.freeze<string[]>([]),
 })
 
 const storage = new AsyncLocalStorage<Principal>()
@@ -70,6 +76,13 @@ export function canPropose(principal: Principal, wiki: string): boolean {
   return (
     canAccessWiki(principal, wiki) &&
     (principal.propose === '*' || principal.propose.includes(wiki))
+  )
+}
+
+/** Il principal può scrivere direttamente sulla wiki `wiki`? Serve il permesso `write` E l'accesso alla wiki. */
+export function canWriteWiki(principal: Principal, wiki: string): boolean {
+  return (
+    canAccessWiki(principal, wiki) && (principal.write === '*' || principal.write.includes(wiki))
   )
 }
 
@@ -106,6 +119,7 @@ function principalOf(entry: TokenEntry): Principal {
     groups: Object.freeze([...(entry.groups ?? [])]),
     wikis: entry.wikis === '*' ? '*' : Object.freeze([...entry.wikis]),
     propose: entry.propose === '*' ? '*' : Object.freeze([...(entry.propose ?? [])]),
+    write: entry.write === '*' ? '*' : Object.freeze([...(entry.write ?? [])]),
   })
 }
 

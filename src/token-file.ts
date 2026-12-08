@@ -22,6 +22,8 @@ const ENTRY_SCHEMA = z
     ]),
     // Permesso di proporre modifiche da remoto (wikiProposePage), per wiki. Assente = nessuna.
     propose: z.union([z.literal('*'), z.array(z.string().min(1))]).optional(),
+    // Permesso di scrivere direttamente da remoto (commit sul branch), per wiki. Assente = nessuna.
+    write: z.union([z.literal('*'), z.array(z.string().min(1))]).optional(),
     tokenHash: z
       .string()
       .regex(HASH_RE, 'deve essere "sha256:" seguito da 64 cifre esadecimali minuscole'),
@@ -55,12 +57,14 @@ const FILE_SCHEMA = z.array(ENTRY_SCHEMA).superRefine((entries, ctx) => {
     hashes.add(entry.tokenHash)
     // proporre senza poter accedere alla wiki non ha senso: errore esplicito invece di un
     // permesso che non scatterebbe mai
-    if (Array.isArray(entry.wikis) && Array.isArray(entry.propose)) {
-      for (const w of entry.propose) {
+    for (const field of ['propose', 'write'] as const) {
+      const names = entry[field]
+      if (!Array.isArray(entry.wikis) || !Array.isArray(names)) continue
+      for (const w of names) {
         if (!entry.wikis.includes(w)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            path: [index, 'propose'],
+            path: [index, field],
             message: `la wiki "${w}" non è tra le wikis del token`,
           })
         }
@@ -84,7 +88,7 @@ export function parseTokenFile(data: unknown, wikiNames?: readonly string[]): To
     }
   } else if (wikiNames) {
     result.data.forEach((entry, index) => {
-      for (const field of ['wikis', 'propose'] as const) {
+      for (const field of ['wikis', 'propose', 'write'] as const) {
         const names = entry[field]
         if (names === undefined || names === '*') continue
         for (const w of names) {

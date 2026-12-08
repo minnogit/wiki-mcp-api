@@ -10,6 +10,7 @@ import { createTelemetryFromEnv, setTelemetry, type Telemetry } from './telemetr
 import { safeEqual } from './http-auth.js'
 import { createWikiService } from './wiki/service.js'
 import { createProposerFromConfig, type Proposer } from './proposals.js'
+import { createRemoteWriterFromConfig, type PageWriter } from './writes.js'
 
 const PORT = Number(process.env.MCP_HTTP_PORT ?? 3000)
 // Di default solo loopback: per esporre il server serve sceglierlo (es. 0.0.0.0
@@ -85,7 +86,11 @@ try {
       const proposer: Proposer | undefined = ctx.proposals
         ? createProposerFromConfig(svc, process.env, tel)
         : undefined
-      return [ctx.name, buildRemoteServer(svc, { exposeRaw, telemetry: tel, proposer })]
+      // Una wiki con `writes` monta i tool di scrittura, che fanno commit sul repo (mai sul checkout).
+      const writer: PageWriter | undefined = ctx.writes
+        ? createRemoteWriterFromConfig(svc, process.env, tel)
+        : undefined
+      return [ctx.name, buildRemoteServer(svc, { exposeRaw, telemetry: tel, proposer, writer })]
     }),
   )
 } catch (error) {
@@ -131,7 +136,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 httpServer.listen(PORT, HOST, () => {
   const base = `http://${HOST}:${PORT}`
   log.info('startup', {
-    msg: `MCP wiki server (read-only) in ascolto su ${base}`,
+    msg: `MCP wiki server in ascolto su ${base}`,
     host: HOST,
     port: PORT,
   })
@@ -141,6 +146,12 @@ httpServer.listen(PORT, HOST, () => {
       wiki: w.name,
       raw: w.rawDir !== undefined,
     })
+    if (w.writes) {
+      log.info('route', {
+        msg: `  scrittura attiva: commit diretti su ${w.writes.repo} (branch ${w.writes.branch}) per chi ha il permesso write`,
+        wiki: w.name,
+      })
+    }
     if (w.proposals) {
       log.info('route', {
         msg: `  wikiProposePage attivo: proposte come PR su ${w.proposals.repo} (base ${w.proposals.baseBranch})`,

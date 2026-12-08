@@ -12,6 +12,7 @@ const principal = (id: string, groups: string[]): Principal => ({
   groups,
   wikis: '*',
   propose: [],
+  write: [],
 })
 const hr = principal('anna', ['hr'])
 const fuori = principal('bruno', ['it'])
@@ -467,7 +468,11 @@ describe('scrittura: validazione dei campi', () => {
       { path: 'x.md', content: ok('visibilita: riservata\ngruppi: [hr]') },
       {},
     )
-    expect(res).toEqual({ success: true, path: 'x' + '.md' })
+    expect(res).toMatchObject({
+      success: true,
+      commit: null,
+      files: [{ path: 'x.md', action: 'create' }],
+    })
     expect((await as(fuori, () => f.svc.getAllPages())).length).toBe(0)
     expect((await as(hr, () => f.svc.getAllPages())).length).toBe(1)
   })
