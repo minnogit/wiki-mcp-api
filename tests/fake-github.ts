@@ -73,6 +73,8 @@ export class FakeGitHub {
    * commit concorrente arrivato fra la lettura e la scrittura. Si azzera dopo l'uso.
    */
   beforeRefUpdate: (() => void) | undefined
+  /** Percorsi serviti come «file grande»: contents senza contenuto (encoding none), blob sì. */
+  readonly largeFiles = new Set<string>()
   private failures: Failure[] = []
   private server: http.Server | undefined
   url = ''
@@ -203,9 +205,18 @@ export class FakeGitHub {
       const name = [...this.branchCommit].find(([n, s]) => n === ref || s === ref)?.[0]
       const file = name ? this.branches.get(name)?.get(decodeURIComponent(m[1])) : undefined
       if (!file) return send(404, { message: 'Not Found' })
+      if (this.largeFiles.has(decodeURIComponent(m[1])))
+        return send(200, {
+          type: 'file',
+          sha: file.sha,
+          size: Buffer.byteLength(file.content),
+          content: '',
+          encoding: 'none',
+        })
       return send(200, {
         type: 'file',
         sha: file.sha,
+        size: Buffer.byteLength(file.content),
         content: Buffer.from(file.content)
           .toString('base64')
           .replace(/(.{60})/g, '$1\n'),
@@ -242,6 +253,18 @@ export class FakeGitHub {
       return send(existing ? 200 : 201, {
         content: { path },
         commit: { sha: this.branchCommit.get(p.branch) },
+      })
+    }
+    if (method === 'GET' && (m = rest.match(/^\/git\/blobs\/([0-9a-f]+)$/))) {
+      const sha = m[1]
+      const all = [...this.branches.values(), ...this.trees.values()]
+      const file = all.flatMap((files) => [...files.values()]).find((f) => f.sha === sha)
+      if (!file) return send(404, { message: 'Not Found' })
+      return send(200, {
+        sha,
+        size: Buffer.byteLength(file.content),
+        content: Buffer.from(file.content).toString('base64'),
+        encoding: 'base64',
       })
     }
     if (method === 'GET' && (m = rest.match(/^\/git\/commits\/([0-9a-f]+)$/))) {

@@ -270,18 +270,28 @@ export function createRemoteWriter(options: RemoteWriterOptions): PageWriter {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       // Un'istantanea coerente: tutti i file letti allo stesso commit del branch.
       const head = await github.getBranchSha(config.branch)
-      const remotes = await Promise.all(prepared.map((f) => github.getFile(repoPath(f.path), head)))
-      const remoteLog: RemoteFileWithChecksum | null | undefined =
+      const fetched = await Promise.all(prepared.map((f) => github.getFile(repoPath(f.path), head)))
+      const fetchedLog: RemoteFileWithChecksum | null | undefined =
         opts.logEntry === undefined ? undefined : await github.getFile(repoPath(LOG_FILE), head)
 
-      // 1. permessi sulla versione del repo, prima di tutto il resto: una pagina che il principal
-      // non può leggere risponde come un percorso vietato, qualunque baseChecksum abbia mandato
-      // (un `conflict` ne rivelerebbe l'esistenza).
-      for (const remote of [...remotes, remoteLog]) {
-        if (!remote) continue
+      // 1. permessi sulla versione del repo. Una pagina che il principal non può leggere deve
+      // comportarsi in ogni controllo come una pagina INESISTENTE: qui diventa `null` (l'audit
+      // tiene il motivo con markDenied). Rifiutarla subito, o rispondere `conflict` col suo
+      // checksum, la distinguerebbe da un percorso libero senza scrivere nulla. Il rifiuto arriva
+      // solo al punto 4, dove una pagina davvero inesistente verrebbe creata.
+      let hiddenReason: DeniedReason | undefined
+      const readable = (remote: RemoteFileWithChecksum | null | undefined) => {
+        if (!remote) return null
         const decision = authorize(accessOf(remote.content), principal, 'write')
-        if (!decision.allowed) deny(decision.reason, PATH_DENIED_MESSAGE)
+        if (decision.allowed) return remote
+        markDenied(decision.reason)
+        hiddenReason ??= decision.reason
+        return null
       }
+      const remotes = fetched.map(readable)
+      const hidden = fetched.map((r, i) => r !== null && remotes[i] === null)
+      const remoteLog = readable(fetchedLog)
+      const logHidden = fetchedLog !== undefined && fetchedLog !== null && remoteLog === null
 
       // 2. regole su visibilita/gruppi (come per le proposte)
       for (const [i, f] of prepared.entries()) {
@@ -304,7 +314,7 @@ export function createRemoteWriter(options: RemoteWriterOptions): PageWriter {
         }
       }
 
-      // 3. concorrenza: ogni file contro la versione del branch
+      // 3. concorrenza: ogni file contro la versione del branch (le nascoste valgono inesistenti)
       const conflicts: WriteConflictResult['conflicts'] = []
       for (const [i, f] of prepared.entries()) {
         const remote = remotes[i]
@@ -313,7 +323,7 @@ export function createRemoteWriter(options: RemoteWriterOptions): PageWriter {
       }
       if (conflicts.length > 0) {
         // Il checkout può essere indietro rispetto al branch (sync non ancora passato): chi
-        // rilegge deve vedere la versione con cui confrontarsi, non quella vecchia.
+        // rilegge deve vedere la versione con cui confrontarsi, non quella vecchia. Mai le nascoste.
         await svc.rememberRemote(
           prepared.flatMap((f, i) => {
             const remote = remotes[i]
@@ -329,6 +339,11 @@ export function createRemoteWriter(options: RemoteWriterOptions): PageWriter {
           conflicts,
         }
       }
+
+      // Una «creazione» su una pagina che esiste ma è nascosta (o un log.md nascosto): qui una
+      // pagina davvero inesistente verrebbe scritta, questa no. Stessa risposta di un percorso
+      // vietato. Resta distinguibile solo al prezzo di un commit vero, registrato nell'audit.
+      if (hidden.some(Boolean) || logHidden) deny(hiddenReason ?? 'visibility', PATH_DENIED_MESSAGE)
 
       // 4. cosa cambia davvero
       const changed = prepared.filter((f, i) => remotes[i]?.content !== f.content)
@@ -457,9 +472,10 @@ function sha12Of(content: string): string {
  * controllare). `baseChecksum` è facoltativo: se presente deve combaciare con il file.
  */
 export function createLocalWriter(svc: WikiService): PageWriter {
+  // Solo wiki/ (fileChecksum ripiegherebbe su raw/ e un omonimo lì farebbe dire `update`).
   async function before(relPath: string): Promise<string | null> {
     try {
-      return await svc.fileChecksum(relPath)
+      return (await svc.getPage(relPath))?.checksum ?? null
     } catch {
       return null
     }

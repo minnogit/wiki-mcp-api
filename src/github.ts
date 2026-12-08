@@ -204,6 +204,14 @@ export function createGitHubClient(options: GitHubOptions): GitHubApi {
     return new GitHubError('protocol', status, msg)
   }
 
+  // Contenuto base64 di contents/blob, solo se completo: encoding `base64` e lunghezza pari a `size`.
+  function decodeBase64(content: unknown, encoding: unknown, size?: number): Buffer | undefined {
+    if (typeof content !== 'string' || (encoding !== undefined && encoding !== 'base64'))
+      return undefined
+    const bytes = Buffer.from(content.replace(/\n/g, ''), 'base64')
+    return size === undefined || bytes.length === size ? bytes : undefined
+  }
+
   const obj = (v: unknown): Record<string, unknown> =>
     typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
 
@@ -225,15 +233,20 @@ export function createGitHubClient(options: GitHubOptions): GitHubApi {
         ),
       )
       if (Object.keys(data).length === 0) return null
-      if (
-        typeof data.sha !== 'string' ||
-        typeof data.content !== 'string' ||
-        data.type !== 'file'
-      ) {
+      if (typeof data.sha !== 'string' || data.type !== 'file') {
         // una cartella (array) o un oggetto non file: non è una pagina
         throw new GitHubError('protocol', undefined, 'il percorso non è un file')
       }
-      const bytes = Buffer.from(data.content.replace(/\n/g, ''), 'base64')
+      const size = typeof data.size === 'number' ? data.size : undefined
+      let bytes = decodeBase64(data.content, data.encoding, size)
+      // Sopra 1 MB l'API contents restituisce `content` vuoto con `encoding: "none"`: decodificarlo
+      // come file vuoto farebbe perdere il contenuto alla scrittura successiva (log.md cresce
+      // sempre). Si legge il blob (fino a 100 MB); se nemmeno lì torna, si rifiuta.
+      if (!bytes) {
+        const blob = obj(await request('GET', `/git/blobs/${encodeURIComponent(data.sha)}`))
+        bytes = decodeBase64(blob.content, blob.encoding, size)
+        if (!bytes) throw new GitHubError('protocol', undefined, 'contenuto del file non leggibile')
+      }
       return {
         sha: data.sha,
         content: bytes.toString('utf-8'),

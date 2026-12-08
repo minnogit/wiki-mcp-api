@@ -358,6 +358,19 @@ describe('più pagine in un commit (wikiWritePages)', () => {
   })
 })
 
+describe('file oltre 1 MB', () => {
+  it('log.md grande (contents senza contenuto): letto dal blob, la voce si accoda senza troncare', async () => {
+    env = await makeEnv()
+    const big = '# Log\n' + 'riga di log\n'.repeat(200)
+    env.fake.seed('wiki/log.md', big)
+    env.fake.largeFiles.add('wiki/log.md')
+    const r = await env.appendLog(ANNA, '## [2026-12-08] query | grande')
+    expect(r.success).toBe(true)
+    expect(env.fake.file('wiki/log.md')).toBe(`${big}\n## [2026-12-08] query | grande\n`)
+    expect(env.fake.requests.some((q) => q.path.includes('/git/blobs/'))).toBe(true)
+  })
+})
+
 describe('concorrenza sul branch', () => {
   it('commit concorrente su un altro file fra lettura e scrittura: si riprova e passa', async () => {
     env = await makeEnv()
@@ -422,27 +435,54 @@ describe('permessi', () => {
     ])
   })
 
-  it('pagina riservata non visibile: risposta identica a un percorso vietato, con o senza baseChecksum', async () => {
+  it('pagina nascosta = pagina inesistente in ogni controllo che non scrive nulla', async () => {
     env = await makeEnv()
-    const withBase = await env.write(ANNA, {
-      path: 'riservate/hr.md',
-      content: page('X'),
-      baseChecksum: sha12(HR),
-    })
-    const withoutBase = await env.write(ANNA, { path: 'riservate/hr.md', content: page('X') })
-    const wrongBase = await env.write(ANNA, {
-      path: 'riservate/hr.md',
-      content: page('X'),
-      baseChecksum: 'abcdef012345',
-    })
-    const invalid = await env.write(ANNA, { path: '../x.md', content: page('X') })
-    expect(withBase).toEqual({ success: false, error: PATH_DENIED_MESSAGE })
-    expect(withoutBase).toEqual(withBase)
-    expect(wrongBase).toEqual(withBase)
-    expect(invalid).toEqual(withBase)
+    // il percorso «libero» con cui confrontarsi: stesso nome nella stessa cartella
+    const free = 'riservate/libera.md'
+    const hidden = 'riservate/hr.md'
+    const same = (r: Result) => JSON.parse(JSON.stringify(r).replaceAll(hidden, free)) as Result
+    for (const baseChecksum of [sha12(HR), 'abcdef012345']) {
+      const h = await env.write(ANNA, { path: hidden, content: page('X'), baseChecksum })
+      const f = await env.write(ANNA, { path: free, content: page('X'), baseChecksum })
+      expect(f).toMatchObject({ error: 'conflict', conflicts: [{ currentChecksum: null }] })
+      expect(same(h)).toEqual(f)
+    }
+    // sonda a più file: una pagina leggibile con checksum sbagliato forza il conflitto, la sonda
+    // va senza checksum. Nascosta o inesistente, la risposta è la stessa e nulla viene scritto.
+    const probe = async (p: string) =>
+      env!.writeMany(ANNA, {
+        pages: [
+          { path: 'concetti/aperta.md', content: page('X'), baseChecksum: 'abcdef012345' },
+          { path: p, content: page('Y') },
+        ],
+      })
+    expect(same(await probe(hidden))).toEqual(await probe(free))
     expect(env.fake.gitCommits).toHaveLength(0)
-    const audit = env.events('audit').map((e) => e.reason)
-    expect(audit).toEqual(['visibility', 'visibility', 'visibility', 'path-not-allowed'])
+    // l'audit sa la differenza
+    const reasons = env.events('audit').map((e) => [e.outcome, e.reason ?? e.writeOutcome])
+    expect(reasons).toContainEqual(['denied', 'visibility'])
+    // sovrapposizione: il contenuto della nascosta non entra mai
+    expect(await env.read(HR_USER, 'riservate/hr')).not.toBeNull()
+    expect(await env.read(ANNA, 'riservate/hr')).toBeNull()
+  })
+
+  it('creare sopra una pagina nascosta: rifiutato come un percorso vietato, solo al momento del commit', async () => {
+    env = await makeEnv()
+    const r = await env.write(ANNA, { path: 'riservate/hr.md', content: page('X') })
+    const invalid = await env.write(ANNA, { path: '../x.md', content: page('X') })
+    expect(r).toEqual({ success: false, error: PATH_DENIED_MESSAGE })
+    expect(invalid).toEqual(r)
+    expect(env.fake.gitCommits).toHaveLength(0)
+    expect(env.fake.file('wiki/riservate/hr.md')).toBe(HR)
+    expect(env.events('audit').map((e) => e.reason)).toEqual(['visibility', 'path-not-allowed'])
+  })
+
+  it('log.md nascosto: la voce non si aggiunge', async () => {
+    env = await makeEnv()
+    env.fake.seed('wiki/log.md', '---\nvisibilita: riservata\ngruppi: [hr]\n---\n# Log\n')
+    const r = await env.appendLog(ANNA, '## [2026-12-08] query | x')
+    expect(r).toEqual({ success: false, error: PATH_DENIED_MESSAGE })
+    expect((await env.appendLog(HR_USER, '## [2026-12-08] query | x')).success).toBe(true)
   })
 
   it('chi è nel gruppo scrive la riservata; senza admin non cambia visibilita/gruppi', async () => {
@@ -555,6 +595,14 @@ describe('scrittura locale (stdio)', () => {
   afterEach(() => {
     if (fx) cleanup(fx)
     fx = undefined
+  })
+
+  it('action locale: un omonimo in raw/ non trasforma una creazione in update', async () => {
+    fx = setupService(FILES, { 'concetti/nuova.md': 'sorgente con lo stesso nome' })
+    const r = await createLocalWriter(fx.svc).write([
+      { path: 'concetti/nuova.md', content: page('N') },
+    ])
+    expect(r).toMatchObject({ success: true, files: [{ action: 'create' }] })
   })
 
   it('baseChecksum facoltativo: se presente e il file è cambiato, conflict; senza, sovrascrive', async () => {

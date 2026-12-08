@@ -484,10 +484,17 @@ Nel file dei token è il campo `write` (`["hr"]` oppure `"*"`), che deve stare d
 
 1. **Permesso** `write` sulla wiki (`denied`, `write-not-allowed`), poi **rate limit** per token (`rate-limited`).
 2. **Percorso**: relativo, `.md`, niente traversal né segmenti nascosti, niente `log.md` (`path-not-allowed`, messaggio generico); poi pagine ripetute, dimensioni, formato di `baseChecksum`, **frontmatter** (stessa validazione dello stdio) (`invalid-content`).
-3. **Permessi di pagina sulla versione del branch**: una pagina che il token non può leggere risponde **come un percorso vietato**, con qualunque `baseChecksum` (mai `conflict`, che ne rivelerebbe l'esistenza; audit `visibility`).
+3. **Permessi di pagina sulla versione del branch**: una pagina che il token non può leggere vale **come inesistente** in tutti i controlli che seguono (con un `baseChecksum` dà lo stesso `conflict` con `currentChecksum: null` di una pagina che non c'è; l'audit registra `visibility`). Solo quando si arriverebbe a crearla viene rifiutata, con lo stesso messaggio di un percorso vietato.
 4. **Visibilità**: chi non è admin non cambia l'effetto di `visibilita`/`gruppi` di una pagina esistente, e crea una pagina riservata solo indicando un proprio gruppo (`visibility`).
 5. **Concorrenza**: `baseChecksum` contro il branch (`conflict`).
 6. **Commit** e aggiornamento del branch senza forzare.
+
+### Limiti noti
+
+- **Oracolo residuo sull'esistenza.** Chi ha `write` può distinguere un percorso libero da una pagina nascosta solo provando a *crearla*: la pagina libera viene creata davvero (un commit, nell'audit e nella storia del repo), quella nascosta è rifiutata come percorso vietato. Ogni altro tentativo (con `baseChecksum`, in un gruppo di pagine che va in conflitto) risponde allo stesso modo nei due casi.
+- **Più repliche.** La sovrapposizione è per processo: una replica diversa da quella che ha scritto vede la nuova versione solo dopo il sync.
+- **Branch protetto riconosciuto dal testo.** Il caso si riconosce dal messaggio di GitHub («Protected branch…», «…rule violation…»); se cambiasse, il tool risponderebbe con il messaggio generico «GitHub ha rifiutato la scrittura».
+- **Niente cancellazioni.** Non c'è un tool per eliminare una pagina.
 
 Il commit è del bot; il messaggio ha come oggetto quello passato in `message` (ridotto a una riga) o uno generato, l'elenco dei file e il trailer `Written-by: <utente> (<id del token>)`. Nell'audit: percorsi, lunghezze, presenza di `baseChecksum`, esito (`writeOutcome`: `committed`, `unchanged`, `conflict`) e SHA del commit, mai il contenuto. Metrica `wiki_mcp_writes_total{wiki,outcome}`.
 

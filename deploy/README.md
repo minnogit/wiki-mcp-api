@@ -233,6 +233,8 @@ Il reverse proxy non cambia (stessa porta). I client usano `https://wiki.example
 
 ## Scritture e proposte da remoto (token GitHub)
 
+> **Migrazione del `wikis.json`.** Il repository ora si dichiara nel blocco `github`, condiviso da scritture e proposte; `proposals` contiene solo i limiti. Prima: `"proposals": { "repo": "org/wiki", "baseBranch": "main", "labels": ["x"] }`. Ora: `"github": { "repo": "org/wiki", "branch": "main" }, "proposals": { "labels": ["x"] }`. Con il formato vecchio il servizio non parte e l'errore indica il campo.
+
 Se una wiki abilita `writes` o `proposals` in `wikis.json` (vedi «Scrittura remota» e «Proposte di modifica da remoto» nel README principale), il server fa commit (scritture) o apre pull request (proposte) sul repo della wiki. Serve un **token GitHub dedicato**, diverso dalla deploy key del sync: la deploy key resta di sola lettura e serve solo a `wiki-sync`; il token è un'altra credenziale, con un altro scopo, e va tenuta a parte.
 
 1. Crea un account (o una GitHub App) per il bot e un **fine-grained personal access token** limitato al solo repo della wiki, con **Contents: Read and write** (scritture e proposte) e **Pull requests: Read and write** (solo se ci sono le proposte), e scadenza breve.
