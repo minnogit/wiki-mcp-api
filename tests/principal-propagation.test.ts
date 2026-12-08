@@ -62,6 +62,7 @@ async function start(): Promise<string> {
     name: 'probe',
     version: '0.0.0',
     tools: { whoami },
+    legacy: 'stateless',
   })
   const handler = createRequestHandler({
     auth: authenticator,

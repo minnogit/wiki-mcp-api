@@ -95,18 +95,14 @@ describe('stdio: stdout è solo protocollo MCP', () => {
       child.stdout.on('data', (d: Buffer) => (out += d.toString()))
       child.stderr.on('data', (d: Buffer) => (err += d.toString()))
       const send = (m: object) => child.stdin.write(JSON.stringify(m) + '\n')
-      send({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-03-26',
-          capabilities: {},
-          clientInfo: { name: 't', version: '0' },
-        },
-      })
-      send({ jsonrpc: '2.0', method: 'notifications/initialized' })
-      send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      // Protocollo 2026-07-28: nessun initialize, ogni richiesta porta la propria busta in _meta.
+      const meta = {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientInfo': { name: 't', version: '0' },
+        'io.modelcontextprotocol/clientCapabilities': {},
+      }
+      send({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: { _meta: meta } })
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: meta } })
       send({
         jsonrpc: '2.0',
         id: 3,
@@ -117,13 +113,14 @@ describe('stdio: stdout è solo protocollo MCP', () => {
             path: 'concetti/due.md',
             content: frontmatter() + `# D\n\n${SECRET_CONTENT}\n`,
           },
+          _meta: meta,
         },
       })
       send({
         jsonrpc: '2.0',
         id: 4,
         method: 'tools/call',
-        params: { name: 'wikiSearch', arguments: { q: 'uno' } },
+        params: { name: 'wikiSearch', arguments: { q: 'uno' }, _meta: meta },
       })
       const deadline = Date.now() + 20_000
       while (!/"id":4/.test(out) && Date.now() < deadline)
