@@ -4,7 +4,7 @@ import { cleanup, makeService, setupService } from './helpers'
 
 const PAGE_TOOLS = ['wikiGraph', 'wikiListPages', 'wikiReadPage', 'wikiSearch', 'wikiStatus']
 const SOURCE_TOOLS = ['wikiChecksum', 'wikiListRaw', 'wikiRawDiff', 'wikiReadRaw']
-const WRITE_TOOLS = ['wikiAppendLog', 'wikiWritePage']
+const WRITE_TOOLS = ['wikiAppendLog', 'wikiWritePage', 'wikiWritePages']
 
 let fixture: ReturnType<typeof setupService> | null = null
 
@@ -91,7 +91,8 @@ describe('instructions inviate al client', () => {
     expect(text).toContain('QUERY')
     expect(text).not.toContain('INGEST')
     expect(text).not.toContain('wikiReadRaw e wikiRawDiff sono read-only')
-    expect(text).toContain('solo le pagine della wiki')
+    expect(text).toContain('sola lettura')
+    expect(text).toContain('wikiReadRaw, wikiRawDiff, wikiChecksum')
   })
 
   it('quelle stdio e quelle remote con le sorgenti descrivono l’INGEST', () => {

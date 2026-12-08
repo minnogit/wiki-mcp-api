@@ -115,6 +115,7 @@ describe('JWT: verifica e mappatura sul Principal', () => {
       groups: ['hr'],
       wikis: '*',
       propose: [],
+      write: [],
     })
     expect(canPropose(r.principal!, 'hr')).toBe(false)
   })
@@ -476,7 +477,7 @@ describe('JWT: accesso per gruppo per wiki', () => {
     const auth = await accessAuth({ hr: { read: [], propose: [] } })
     expect(await rights(auth, ['admin', 'wiki-editors', 'x'])).toEqual({ read: [], propose: [] })
     const parsed = parseWikiConfig([{ name: 'hr', wikiPath: 'w', access: {} }], '/tmp')
-    expect(parsed[0].access).toEqual({ read: [], propose: [] })
+    expect(parsed[0].access).toEqual({ read: [], propose: [], write: [] })
   })
 
   it('wiki senza access: default di MCP_JWT_WIKIS / MCP_JWT_PROPOSE', async () => {
@@ -561,12 +562,13 @@ describe('WIKI_CONFIG: schema di access', () => {
     expect(parse({ read: ['a', '*'], propose: ['b'] })[0].access).toEqual({
       read: ['a', '*'],
       propose: ['b'],
+      write: [],
     })
     expect(parseWikiConfig([base], '/tmp')[0].access).toBeUndefined()
   })
 
   it.each([
-    ['chiave sconosciuta', { read: [], write: [] }],
+    ['chiave sconosciuta', { read: [], delete: [] }],
     ['read non è un array', { read: 'a' }],
     ['voce non stringa', { read: [1] }],
     ['voce vuota', { read: [''] }],

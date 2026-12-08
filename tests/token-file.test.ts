@@ -84,6 +84,7 @@ describe('autenticazione', () => {
       groups: ['hr'],
       wikis: ['hr'],
       propose: [],
+      write: [],
     })
     expect(auth.authenticate('tok-bob')?.wikis).toBe('*')
   })

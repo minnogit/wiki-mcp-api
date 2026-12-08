@@ -205,7 +205,7 @@ export function resolveJwtAccess(
     if (!read) continue
     wikis.push(name)
     if (policy ? matches(policy.propose, groups) : has(config.propose, name)) propose.push(name)
-    if (policy ? matches(policy.write, groups) : has(config.write, name)) write.push(name)
+    if (policy ? matches(policy.write ?? [], groups) : has(config.write, name)) write.push(name)
   }
   return {
     wikis: Object.freeze(wikis),

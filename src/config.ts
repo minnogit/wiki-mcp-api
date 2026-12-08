@@ -213,7 +213,10 @@ const ACCESS_SCHEMA = z
  * Le voci sono nomi di gruppo (stringhe libere, non validate contro l'IdP) oppure `"*"`
  * (qualunque principal JWT autenticato).
  */
-export type WikiAccess = z.output<typeof ACCESS_SCHEMA>
+export type WikiAccess = Omit<z.output<typeof ACCESS_SCHEMA>, 'write'> & {
+  /** assente = nessuno (la config validata lo ha sempre, anche vuoto) */
+  write?: string[]
+}
 
 // `name` finisce nell'URL (`/mcp/<name>`): niente maiuscole, punti o altro che richieda escape.
 const WIKI_ENTRY_SCHEMA = z

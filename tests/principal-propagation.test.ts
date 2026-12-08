@@ -139,6 +139,7 @@ describe('propagazione del Principal dentro i tool (end-to-end con @mastra/mcp)'
       groups: ['hr'],
       wikis: ['hr'],
       propose: [],
+      write: [],
     })
     expect(await callWhoami(url, 'tok-bob', sb)).toEqual({
       id: 'bob-1',
@@ -146,6 +147,7 @@ describe('propagazione del Principal dentro i tool (end-to-end con @mastra/mcp)'
       groups: [],
       wikis: '*',
       propose: [],
+      write: [],
     })
   })
 

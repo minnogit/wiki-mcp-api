@@ -12,7 +12,14 @@ import { PATH_DENIED_MESSAGE, createProposer } from '../src/proposals.js'
 import { buildRemoteServer } from '../src/server.js'
 import { writeTokenFile } from '../src/token-file.js'
 import { FakeGitHub } from './fake-github.js'
-import { cleanup, frontmatter, makeService, setupService, type Fixture } from './helpers'
+import {
+  cleanup,
+  frontmatter,
+  makeService,
+  repoBlocks,
+  setupService,
+  type Fixture,
+} from './helpers'
 import { callTool, makeTelemetry, openSession, rpc } from './obs-helpers'
 
 // End to end: HTTP vero, MCPServer vero, token per utente (uno con `propose`, uno senza, il
@@ -69,7 +76,7 @@ async function start() {
       {
         name: 'hr',
         wikiPath: 'x',
-        proposals: { repo: fake.repo, apiUrl: fake.url, labels: ['wiki'] },
+        ...repoBlocks({ repo: fake.repo, apiUrl: fake.url, labels: ['wiki'] }),
       },
     ],
     fixture.root,

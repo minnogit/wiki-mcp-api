@@ -11,7 +11,7 @@ import {
 import { wikiProposePageTool } from '../src/tools/propose-page.js'
 import type { Telemetry } from '../src/telemetry.js'
 import { FakeGitHub } from './fake-github.js'
-import { cleanup, frontmatter, setupService, type Fixture } from './helpers'
+import { cleanup, frontmatter, repoBlocks, setupService, type Fixture } from './helpers'
 import { makeTelemetry, type Ev } from './obs-helpers'
 
 export const principal = (
@@ -24,6 +24,7 @@ export const principal = (
   groups,
   wikis: '*',
   propose: ['test'],
+  write: [],
   ...extra,
 })
 
@@ -72,7 +73,7 @@ export async function makeProposalEnv(
       {
         name: 'test',
         wikiPath: 'wiki',
-        proposals: { repo: fake.repo, apiUrl: fake.url, ...opts.overrides },
+        ...repoBlocks({ repo: fake.repo, apiUrl: fake.url, ...opts.overrides }),
       },
     ],
     fx.root,

@@ -11,7 +11,14 @@ import {
   type AccessFields,
 } from '../src/wiki/access.js'
 
-const p = (groups: string[]): Principal => ({ id: 'x', user: 'x', groups, wikis: '*', propose: [] })
+const p = (groups: string[]): Principal => ({
+  id: 'x',
+  user: 'x',
+  groups,
+  wikis: '*',
+  propose: [],
+  write: [],
+})
 const rh = p(['hr'])
 const rest = p(['it'])
 const nessuno = p([])

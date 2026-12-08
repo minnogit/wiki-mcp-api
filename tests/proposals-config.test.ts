@@ -7,26 +7,30 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AUDITED_TOOLS } from '../src/audit.js'
 import { LEGACY_PRINCIPAL, canPropose, createAuthenticator, hashToken } from '../src/auth.js'
 import { runCli } from '../src/cli/token.js'
-import { ConfigError, PROPOSAL_DEFAULTS, parseWikiConfig } from '../src/config.js'
+import { ConfigError, GITHUB_DEFAULTS, PROPOSAL_DEFAULTS, parseWikiConfig } from '../src/config.js'
 import { createProposerFromConfig } from '../src/proposals.js'
 import { buildRemoteServer } from '../src/server.js'
 import { loadTokenFile, parseTokenFile } from '../src/token-file.js'
 import { createWikiService } from '../src/wiki/service.js'
 import { makeProposalEnv, principal, type ProposalEnv } from './proposal-helpers'
 import { makeTelemetry } from './obs-helpers'
+import { repoBlocks } from './helpers'
 
 const BASE = path.resolve('/srv/wikis')
-const cfg = (proposals: unknown) =>
-  parseWikiConfig([{ name: 'hr', wikiPath: 'w', proposals }], BASE)[0].proposals
+const cfg = (proposals: Record<string, unknown>) =>
+  parseWikiConfig([{ name: 'hr', wikiPath: 'w', ...repoBlocks(proposals) }], BASE)[0].proposals
 
 describe('configurazione proposals', () => {
   it('applica i valori predefiniti', () => {
+    const { branch, ...repo } = GITHUB_DEFAULTS
     expect(cfg({ repo: 'acme/wiki' })).toEqual({
       repo: 'acme/wiki',
+      ...repo,
+      baseBranch: branch,
       ...PROPOSAL_DEFAULTS,
       labels: [],
     })
-    expect(PROPOSAL_DEFAULTS.pathPrefix).toBe('wiki/')
+    expect(GITHUB_DEFAULTS.pathPrefix).toBe('wiki/')
   })
 
   it('normalizza pathPrefix e apiUrl', () => {
@@ -48,7 +52,7 @@ describe('configurazione proposals', () => {
     [{ repo: 'a/b', tokenEnv: 'fakegh_abc123 segreto' }, /NOME/],
     [{ repo: 'a/b', apiUrl: 'http://github.example.com' }, /apiUrl/],
     [{ repo: 'a/b', apiUrl: 'https://u:p@example.com' }, /apiUrl/],
-    [{ repo: 'a/b', baseBranch: 'a..b' }, /baseBranch/],
+    [{ repo: 'a/b', baseBranch: 'a..b' }, /branch/],
     [{ repo: 'a/b', botName: 'x\ny' }, /botName/],
     [{ repo: 'a/b', maxOpenPulls: 0 }, /maxOpenPulls/],
   ])('rifiuta %j', (proposals, re) => {
@@ -116,7 +120,7 @@ describe('avvio con proposals', () => {
           {
             name: 'hr',
             wikiPath: env.fx.wikiDir,
-            proposals: { repo: env.fake.repo, apiUrl: env.fake.url },
+            ...repoBlocks({ repo: env.fake.repo, apiUrl: env.fake.url }),
           },
         ]),
       )
