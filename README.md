@@ -93,6 +93,10 @@ Una cartella con un `SKILL.md` valido è una skill; i file sono serviti come ris
 
 Le skill sono montate su stdio e su HTTP. **Non hanno permessi per pagina**: non seguono `visibilita`/`gruppi`, le vede chiunque raggiunga l'endpoint della wiki. Non metterci contenuto che quella wiki non debba mostrare a tutti i suoi lettori.
 
+### Skill modello
+
+In `src/docs/skills/` c'è un set di tre skill generiche (`wiki-ingest`, `wiki-query`, `wiki-lint`), accanto al template `src/docs/CLAUDE.md`: si copiano nel progetto della wiki e si adattano al dominio. Istruzioni in `src/docs/skills/README.md`. Un test (`tests/skills-template.test.ts`) verifica che siano servibili e che citino solo tool esistenti.
+
 ## Build
 
 ```bash

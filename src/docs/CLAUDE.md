@@ -21,6 +21,11 @@ e co-evolve questo schema. L'agente **non modifica mai** `raw/`.
 > Nota: opencode legge sia `CLAUDE.md` sia `AGENTS.md`. Se preferisci la
 > convenzione nativa di opencode, rinomina questo file in `AGENTS.md`.
 
+> **Workflow come skill.** I workflow INGEST/QUERY/LINT (§4-§6) possono vivere
+> come skill servite via MCP: in `skills/` accanto a questo file c'è un set
+> modello da copiare e adattare. In quel caso accorcia §4-§6 con un rimando
+> alle skill, che diventano la fonte unica. Vedi `skills/README.md`.
+
 ---
 
 ## 1. Architettura
