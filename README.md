@@ -2,6 +2,8 @@
 
 Server MCP (Model Context Protocol) che espone la wiki di dominio LLM Wiki agli agenti AI (Claude, OpenCode, ecc.) tramite stdio (locale, lettura+scrittura) o HTTP (remoto: lettura e, se la wiki lo abilita, scrittura tramite commit sul repository della wiki). Una sola istanza può servire più wiki, ciascuna con la propria cartella e il proprio endpoint (vedi «Più wiki»).
 
+**Vederlo all'opera con un agente.** [`wiki-llm-agent`](../wiki-llm-agent) avvia con `npm run demo` questo server su HTTP (JWT di Keycloak, permessi per gruppo), il motore a regole [`bre-mcp-api`](../bre-mcp-api), un agente e un'interfaccia di chat. [`docs/demo.md`](../wiki-llm-agent/docs/demo.md) racconta gli scenari: tra questi, regole che citano la pagina e la sezione della wiki da cui discendono.
+
 ## Descrizione
 
 Il server è domain-agnostic: il contenuto della wiki e il dominio che documenta vivono in una directory esterna indicata da `WIKI_PATH`/`RAW_PATH`, non in questo repo. Espone i seguenti tool MCP:
