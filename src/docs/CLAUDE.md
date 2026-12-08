@@ -21,6 +21,32 @@ e co-evolve questo schema. L'agente **non modifica mai** `raw/`.
 > Nota: opencode legge sia `CLAUDE.md` sia `AGENTS.md`. Se preferisci la
 > convenzione nativa di opencode, rinomina questo file in `AGENTS.md`.
 
+> **Workflow come skill.** I workflow INGEST/QUERY/LINT (§4-§6) possono vivere
+> come skill servite via MCP: in `skills/` accanto a questo file c'è un set
+> modello da copiare e adattare. In quel caso accorcia §4-§6 con un rimando
+> alle skill, che diventano la fonte unica. Vedi `skills/README.md`.
+
+## Strumenti: con o senza il server MCP
+
+La wiki è markdown in un repo git: si può gestire **solo con file e shell**. Il server MCP
+`wiki-mcp-api` (tool `wiki*`) è la via più comoda e con più controlli, ma può non esserci:
+Claude avviato direttamente in questa cartella senza il server, server non partito o non
+configurato.
+
+Prima di lavorare controlla se i tool `wiki*` (`wikiSearch`, `wikiReadPage`, `wikiWritePage`...)
+sono disponibili. Possono essere differiti: cercali con `ToolSearch` (query `wiki`) prima di
+concludere che mancano.
+
+- **Presenti**: usali. Validano il frontmatter, impediscono di scrivere in `raw/` e serializzano
+  le scritture.
+- **Assenti**: lavora sui file con le equivalenze di
+  `skills/<prefisso>-ingest/references/senza-mcp.md`. I due modi leggono e scrivono gli stessi
+  file, quindi sono intercambiabili.
+
+Senza il server queste garanzie sono tue: mai scrivere in `raw/`; frontmatter valido dopo ogni
+scrittura; `log.md` solo in append, con l'intestazione `## [YYYY-MM-DD] <tipo> | <titolo>`;
+checksum = primi 12 caratteri dello SHA256. Le skill descrivono ogni passo in entrambi i modi.
+
 ---
 
 ## 1. Architettura
