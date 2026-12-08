@@ -37,6 +37,10 @@ Configura in `.env`:
 
 Questa è la configurazione a wiki singola: il server serve una wiki di nome `default`. Per servirne più d'una vedi la sezione successiva.
 
+### Dove si impostano le variabili
+
+Il `.env` è letto solo se la **cartella di lavoro del processo è quella del repo** (`npm run dev`, `npm start` lanciati da qui). Un client MCP che avvia `node /percorso/dist/stdio.js` parte di norma da un'altra cartella: il `.env` non viene letto e il server, senza variabili, cerca `./wiki` e `./raw` nella cartella sbagliata e serve **0 pagine senza errori**. Per i client imposta quindi le variabili nella configurazione del client (`env` in Claude Code, `environment` in OpenCode, vedi «Configurazione come server MCP»). Le variabili del processo hanno la precedenza su quelle del `.env`, quindi le due fonti non entrano in conflitto. Per controllare cosa serve davvero un'istanza, chiama `wikiStatus` (`totalPages`).
+
 ## Più wiki
 
 Una sola istanza del server può servire più wiki, ognuna con la propria cartella, il proprio dominio e il proprio fuso. Si elencano in un file JSON indicato da `WIKI_CONFIG`:
@@ -91,6 +95,8 @@ skills/
 
 Una cartella con un `SKILL.md` valido è una skill; i file sono serviti come risorse `skill://<nome>/...`. Una skill senza `name` uguale alla cartella, o senza `description`, viene saltata con un avviso nel log. I link simbolici non si seguono e nessun percorso può uscire dalla cartella.
 
+Le variabili si impostano nella configurazione del client, non nel `.env` (vedi «Dove si impostano le variabili»), e il client va **riconnesso** dopo averle cambiate: un server già avviato non le rilegge. Se la cartella indicata non esiste o non è una cartella, il server non monta le skill e scrive un avviso all'avvio (`skills-dir-missing`, con il percorso); i tool funzionano comunque. Nel client le skill compaiono come risorse `skill://<nome>/SKILL.md` del server; se e come vengano proposte all'agente dipende dal client, perché l'estensione è in beta.
+
 Le skill sono montate su stdio e su HTTP. **Non hanno permessi per pagina**: non seguono `visibilita`/`gruppi`, le vede chiunque raggiunga l'endpoint della wiki. Non metterci contenuto che quella wiki non debba mostrare a tutti i suoi lettori.
 
 ## Build
@@ -141,6 +147,8 @@ claude mcp add --transport stdio wiki-mcp-api \
   }
 }
 ```
+
+Variabili opzionali da aggiungere nello stesso blocco: `WIKI_TZ` (fuso delle date) e `WIKI_SKILLS_PATH` (cartella delle skill, vedi «Skill»).
 
 ### OpenCode
 

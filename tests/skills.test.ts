@@ -4,7 +4,9 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseWikiConfig, loadWikis } from '../src/config.js'
+import { skillsOption } from '../src/server.js'
 import { createSkillsFilesystem } from '../src/skills.js'
+import type { WikiService } from '../src/wiki/service.js'
 import { cleanup, setupService } from './helpers.js'
 
 const dirs: string[] = []
@@ -159,6 +161,100 @@ describe('skill su stdio', () => {
       ])
       // nessuna cartella configurata: niente skill (errore o elenco vuoto, mai una skill)
       expect(rows.get(1)?.result?.skills ?? []).toEqual([])
+    } finally {
+      cleanup(fx)
+    }
+  })
+})
+
+describe('skillsOption: cartella configurata ma assente', () => {
+  function withSkillsDir(svc: WikiService, skillsDir?: string): WikiService {
+    return { ...svc, context: { ...svc.context, skillsDir } }
+  }
+  function fakeLogger() {
+    const warns: { event: string; fields?: Record<string, unknown> }[] = []
+    const noop = () => undefined
+    return {
+      warns,
+      logger: {
+        debug: noop,
+        info: noop,
+        warn: (event: string, fields?: Record<string, unknown>) => warns.push({ event, fields }),
+        error: noop,
+        always: noop,
+        level: 'info' as const,
+        format: 'json' as const,
+      },
+    }
+  }
+
+  it('senza skillsDir: niente skill e nessun avviso', () => {
+    const fx = setupService()
+    const { logger, warns } = fakeLogger()
+    try {
+      expect(skillsOption(withSkillsDir(fx.svc), logger)).toEqual({})
+      expect(warns).toEqual([])
+    } finally {
+      cleanup(fx)
+    }
+  })
+
+  it('cartella inesistente: niente skill e un avviso con wiki e percorso', () => {
+    const fx = setupService()
+    const { logger, warns } = fakeLogger()
+    const missing = path.join(tmp(), 'non-esiste')
+    try {
+      expect(skillsOption(withSkillsDir(fx.svc, missing), logger)).toEqual({})
+      expect(warns).toHaveLength(1)
+      expect(warns[0].event).toBe('skills-dir-missing')
+      expect(warns[0].fields).toMatchObject({ wiki: fx.svc.context.name, path: missing })
+    } finally {
+      cleanup(fx)
+    }
+  })
+
+  it('un file al posto della cartella vale come assente', () => {
+    const fx = setupService()
+    const { logger, warns } = fakeLogger()
+    const file = path.join(tmp(), 'skills')
+    fs.writeFileSync(file, 'x')
+    try {
+      expect(skillsOption(withSkillsDir(fx.svc, file), logger)).toEqual({})
+      expect(warns).toHaveLength(1)
+    } finally {
+      cleanup(fx)
+    }
+  })
+
+  it('cartella esistente: skill montate, nessun avviso', () => {
+    const fx = setupService()
+    const { logger, warns } = fakeLogger()
+    try {
+      expect(skillsOption(withSkillsDir(fx.svc, skillsTree()), logger).skills).toBeDefined()
+      expect(warns).toEqual([])
+    } finally {
+      cleanup(fx)
+    }
+  })
+
+  it('su stdio con cartella assente: nessun ENOENT da skills/list e i tool funzionano', async () => {
+    const fx = setupService()
+    try {
+      const rows = await stdioCall(
+        {
+          WIKI_PATH: fx.wikiDir,
+          RAW_PATH: fx.rawDir,
+          WIKI_SKILLS_PATH: path.join(tmp(), 'non-esiste'),
+        },
+        [
+          { id: 1, method: 'skills/list' },
+          { id: 2, method: 'tools/list' },
+        ],
+      )
+      // niente skill montate: il metodo non è servito, ma non c'è più l'ENOENT sulla cartella
+      expect(JSON.stringify(rows.get(1)?.error ?? '')).not.toMatch(/ENOENT|scandir/)
+      expect(rows.get(1)?.result?.skills ?? []).toEqual([])
+      expect(rows.get(2)?.error).toBeUndefined()
     } finally {
       cleanup(fx)
     }

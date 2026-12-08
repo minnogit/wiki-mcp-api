@@ -17,7 +17,7 @@ One process can serve **several wikis** (`WIKI_CONFIG`): each wiki has its own c
 
 ```bash
 npm install
-cp .env.example .env        # set WIKI_PATH / RAW_PATH (or WIKI_CONFIG) before running
+cp .env.example .env        # set WIKI_PATH / RAW_PATH (or WIKI_CONFIG) before running; read only when cwd is this repo (MCP clients must set env in their own config)
 
 npm run dev                  # run src/stdio.ts directly via tsx (no build step)
 npm run dev:http             # run src/http.ts directly via tsx
@@ -124,7 +124,7 @@ Per-page permissions come from the frontmatter (`visibilita: pubblica|interna|ri
 - `WIKI_PATH` / `RAW_PATH` — single-wiki mode only; default to `./wiki` / `./raw` relative to cwd if unset.
 - `WIKI_DOMAIN` — single-wiki mode; one line stating which domain the connected wiki documents; injected at the top of the `instructions` string the MCP client receives. In multi-wiki mode it is the `domain` field of each entry. A hardcoded domain line would describe the wrong wiki for all but one of them. Falls back to a neutral sentence pointing at the connected wiki's own `CLAUDE.md`.
 - `MCP_HTTP_EXPOSE_RAW` — read by `buildRemoteServer` (via `rawOverHttp()`) when the servers are built. Exactly `true` mounts the source tools on the HTTP servers of wikis that have a `rawDir`; anything else (including `1` or `TRUE`) leaves them out. Covered by `tests/remote-tools.test.ts`.
-- `WIKI_SKILLS_PATH` — single-wiki mode; folder of MCP skills (one subfolder per skill, with a `SKILL.md`), served by `src/skills.ts` on stdio and HTTP. In multi-wiki mode it is the `skillsPath` field. Unset = no skills mounted. Skills have no per-page permissions (they are not pages): anyone who reaches the wiki endpoint reads them.
+- `WIKI_SKILLS_PATH` — single-wiki mode; folder of MCP skills (one subfolder per skill, with a `SKILL.md`), served by `src/skills.ts` on stdio and HTTP. In multi-wiki mode it is the `skillsPath` field. Unset = no skills mounted; set but not an existing directory = not mounted either, with a startup `skills-dir-missing` warning (`skillsOption` in `src/server.ts`). Skills have no per-page permissions (they are not pages): anyone who reaches the wiki endpoint reads them.
 - `WIKI_TZ` — single-wiki mode; optional IANA timezone (e.g. `Europe/Rome`) used to format mtime-derived dates consistently regardless of the host machine's local timezone. In multi-wiki mode it is the `tz` field.
 - `MCP_HTTP_PORT` — HTTP transport port, default `3000`.
 - `MCP_HTTP_HOST` — HTTP bind address, default `127.0.0.1` (loopback only). Set `0.0.0.0` to listen on all interfaces (e.g. in a container).
