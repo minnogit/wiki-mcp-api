@@ -174,6 +174,7 @@ const WIKI_ENTRY_SCHEMA = z
       .regex(/^[a-z0-9-]+$/, 'può contenere solo lettere minuscole, cifre e trattini ([a-z0-9-])'),
     wikiPath: z.string().min(1, 'non può essere vuoto'),
     rawPath: z.string().min(1, 'non può essere vuoto').optional(),
+    skillsPath: z.string().min(1, 'non può essere vuoto').optional(),
     domain: z.string().optional(),
     tz: z
       .string()
@@ -217,6 +218,7 @@ export function parseWikiConfig(data: unknown, baseDir: string): WikiContext[] {
     name: entry.name,
     wikiDir: path.resolve(baseDir, entry.wikiPath),
     rawDir: entry.rawPath ? path.resolve(baseDir, entry.rawPath) : undefined,
+    ...(entry.skillsPath ? { skillsDir: path.resolve(baseDir, entry.skillsPath) } : {}),
     domain: entry.domain?.trim() || undefined,
     tz: entry.tz,
     ...(entry.proposals ? { proposals: entry.proposals } : {}),
@@ -255,6 +257,9 @@ export function loadWikis(env: NodeJS.ProcessEnv = process.env): WikiContext[] {
       name: DEFAULT_WIKI_NAME,
       wikiDir: path.resolve(env.WIKI_PATH || './wiki'),
       rawDir: path.resolve(env.RAW_PATH || './raw'),
+      ...(env.WIKI_SKILLS_PATH?.trim()
+        ? { skillsDir: path.resolve(env.WIKI_SKILLS_PATH.trim()) }
+        : {}),
       domain: env.WIKI_DOMAIN?.trim() || undefined,
       tz: env.WIKI_TZ || undefined,
     },

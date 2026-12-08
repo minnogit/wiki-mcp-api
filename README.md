@@ -33,6 +33,7 @@ Configura in `.env`:
 - `RAW_PATH` — cartella contenente i sorgenti grezzi da cui fare ingest (read-only)
 - `WIKI_DOMAIN` — una riga che descrive il dominio documentato dalla wiki collegata, inclusa nelle `instructions` inviate al client MCP. Impostala per ogni istanza: senza, il client riceve solo una descrizione generica.
 - `WIKI_TZ` — fuso IANA (es. `Europe/Rome`) con cui rendere le date derivate dalla data di modifica dei file. Opzionale.
+- `WIKI_SKILLS_PATH` — cartella delle skill da servire via MCP (vedi «Skill»). Opzionale.
 
 Questa è la configurazione a wiki singola: il server serve una wiki di nome `default`. Per servirne più d'una vedi la sezione successiva.
 
@@ -64,6 +65,7 @@ WIKI_CONFIG=/percorso/wikis.json
 | `rawPath` | no | cartella delle sorgenti. Se manca, i tool sulle sorgenti (`wikiListRaw`, `wikiReadRaw`, `wikiRawDiff`, `wikiChecksum`) non sono montati per quella wiki, in nessun trasporto, nemmeno con `MCP_HTTP_EXPOSE_RAW=true` |
 | `domain` | no | riga di dominio per le `instructions` (come `WIKI_DOMAIN`) |
 | `tz` | no | fuso IANA (come `WIKI_TZ`) |
+| `skillsPath` | no | cartella delle skill (come `WIKI_SKILLS_PATH`). Vedi «Skill» |
 | `proposals` | no | abilita `wikiProposePage` su HTTP per questa wiki: proposte di modifica come pull request GitHub. Vedi «Proposte di modifica da remoto». Senza, il tool non esiste per quella wiki |
 
 I percorsi relativi sono risolti rispetto alla cartella del file di configurazione, non alla cartella da cui parte il processo. Il file è validato all'avvio: nome non valido, nome duplicato, campo sconosciuto o fuso inesistente fanno terminare il processo con un messaggio che indica la voce sbagliata.
@@ -74,6 +76,22 @@ Ogni wiki ha il proprio service, la propria cache e il proprio server MCP: non c
 
 - **stdio**: una wiki per processo, come prima. Con più wiki in `WIKI_CONFIG` si sceglie con `WIKI_NAME=<name>` (obbligatoria in quel caso, altrimenti il processo si ferma con un errore). Per usarne più d'una dallo stesso client si registrano più voci MCP con lo stesso comando e `WIKI_NAME` diversa.
 - **HTTP**: una sola porta, `/mcp/<name>` serve la wiki `<name>` (vedi «Accesso remoto»).
+
+## Skill
+
+Una wiki può servire **skill** agli agenti, con l'estensione MCP Skills (`io.modelcontextprotocol/skills`): istruzioni di lavoro (per esempio il workflow di ingest) che il client carica solo quando servono, invece di tenerle sempre nel contesto. Si attivano indicando una cartella con `WIKI_SKILLS_PATH` (wiki singola) o `skillsPath` (voce di `WIKI_CONFIG`, relativo al file di configurazione). Senza, il server non serve skill e si comporta come prima.
+
+```
+skills/
+└── ingest/
+    ├── SKILL.md            # frontmatter con `name` (uguale al nome della cartella) e `description`
+    └── references/         # file aggiuntivi, letti solo se servono
+        └── convenzioni.md
+```
+
+Una cartella con un `SKILL.md` valido è una skill; i file sono serviti come risorse `skill://<nome>/...`. Una skill senza `name` uguale alla cartella, o senza `description`, viene saltata con un avviso nel log. I link simbolici non si seguono e nessun percorso può uscire dalla cartella.
+
+Le skill sono montate su stdio e su HTTP. **Non hanno permessi per pagina**: non seguono `visibilita`/`gruppi`, le vede chiunque raggiunga l'endpoint della wiki. Non metterci contenuto che quella wiki non debba mostrare a tutti i suoi lettori.
 
 ## Build
 
