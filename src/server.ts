@@ -1,8 +1,10 @@
+import * as fs from 'node:fs'
 import { MCPServer, type MCPServerSkills } from '@mastra/mcp'
 import type { WikiService } from './wiki/service.js'
 import { DEFAULT_WIKI_NAME } from './config.js'
 import { auditTools, type ExecutableTool } from './audit.js'
 import { METRIC } from './metrics.js'
+import type { Logger } from './log.js'
 import { telemetry as processTelemetry, type Telemetry } from './telemetry.js'
 import { wikiSearchTool } from './tools/search.js'
 import { wikiReadPageTool } from './tools/read-page.js'
@@ -160,9 +162,27 @@ export function registerWikiGauge(svc: WikiService, tel: Telemetry = processTele
 
 // Skill della wiki (estensione MCP Skills): montate solo se la wiki ha una cartella `skillsDir`,
 // su stdio e su HTTP (sono testo di sola lettura, vedi src/skills.ts). Senza, il server è identico.
-function skillsOption(svc: WikiService): { skills?: MCPServerSkills } {
+// Se la cartella è configurata ma non esiste (o non è una cartella) non si monta nulla e si
+// avvisa all'avvio: `skills/list` risponderebbe con un errore ENOENT a ogni richiesta, mentre i
+// tool funzionano. Così una skillsDir ancora da creare non dà errori a runtime.
+export function skillsOption(svc: WikiService, logger: Logger): { skills?: MCPServerSkills } {
   const dir = svc.context.skillsDir
-  return dir ? { skills: { files: createSkillsFilesystem(dir) } } : {}
+  if (!dir) return {}
+  let ok = false
+  try {
+    ok = fs.statSync(dir).isDirectory()
+  } catch {
+    ok = false
+  }
+  if (!ok) {
+    logger.warn('skills-dir-missing', {
+      wiki: svc.context.name,
+      path: dir,
+      msg: 'WIKI_SKILLS_PATH/skillsPath non è una cartella esistente: le skill non sono servite',
+    })
+    return {}
+  }
+  return { skills: { files: createSkillsFilesystem(dir) } }
 }
 
 // Server completo (lettura + scrittura), esposto solo via stdio locale (src/stdio.ts).
@@ -176,7 +196,7 @@ export function buildServer(svc: WikiService, tel: Telemetry = processTelemetry(
     description: 'Ponte MCP tra agenti AI e una wiki di dominio in markdown',
     // Client 2025 (initialize + sessione, es. Claude Code/VS Code/Cursor) serviti senza sessione.
     legacy: 'stateless',
-    ...skillsOption(svc),
+    ...skillsOption(svc, tel.logger),
     instructions: buildInstructions(svc.context.domain, { sources }),
     tools: audited(
       svc,
@@ -213,7 +233,7 @@ export function buildRemoteServer(
     description: 'Ponte MCP di sola lettura verso una wiki di dominio in markdown',
     // Client 2025 (initialize + sessione, es. Claude Code/VS Code/Cursor) serviti senza sessione.
     legacy: 'stateless',
-    ...skillsOption(svc),
+    ...skillsOption(svc, tel.logger),
     instructions: `${buildInstructions(svc.context.domain, { sources, proposals: proposer !== undefined })}\n\n${
       sources
         ? 'Questa istanza è di sola lettura: wikiWritePage e wikiAppendLog non sono disponibili qui.'
