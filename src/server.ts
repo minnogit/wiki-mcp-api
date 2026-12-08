@@ -166,6 +166,8 @@ export function buildServer(svc: WikiService, tel: Telemetry = processTelemetry(
     name: `LLM Wiki MCP Server${suffixName}`,
     version: '0.1.0',
     description: 'Ponte MCP tra agenti AI e una wiki di dominio in markdown',
+    // Client 2025 (initialize + sessione, es. Claude Code/VS Code/Cursor) serviti senza sessione.
+    legacy: 'stateless',
     instructions: buildInstructions(svc.context.domain, { sources }),
     tools: audited(
       svc,
@@ -200,6 +202,8 @@ export function buildRemoteServer(
     name: `LLM Wiki MCP Server (read-only)${suffixName}`,
     version: '0.1.0',
     description: 'Ponte MCP di sola lettura verso una wiki di dominio in markdown',
+    // Client 2025 (initialize + sessione, es. Claude Code/VS Code/Cursor) serviti senza sessione.
+    legacy: 'stateless',
     instructions: `${buildInstructions(svc.context.domain, { sources, proposals: proposer !== undefined })}\n\n${
       sources
         ? 'Questa istanza è di sola lettura: wikiWritePage e wikiAppendLog non sono disponibili qui.'

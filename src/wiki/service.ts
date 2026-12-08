@@ -250,21 +250,17 @@ export function isReservedRootFile(relPath: string): boolean {
 // Permessi per pagina: campi opzionali, validati qui in scrittura. In lettura un valore sbagliato
 // non blocca nulla ma vale `riservata` (fail-closed, vedi access.ts).
 const ACCESS_SHAPE = {
-  visibilita: z
-    .enum(VISIBILITA, { errorMap: () => ({ message: 'deve essere pubblica|interna|riservata' }) })
-    .optional(),
+  visibilita: z.enum(VISIBILITA, { error: 'deve essere pubblica|interna|riservata' }).optional(),
   gruppi: z
     .array(z.string().trim().min(1, 'non deve contenere nomi vuoti'), {
-      errorMap: () => ({ message: 'deve essere una lista di nomi di gruppo' }),
+      error: 'deve essere una lista di nomi di gruppo',
     })
     .optional(),
 }
 
 const FRONTMATTER_SCHEMA = z.object({
   tipo: z.enum(['concetto', 'soggetto', 'procedura', 'normativa', 'entita', 'analisi'], {
-    errorMap: () => ({
-      message: 'deve essere uno tra concetto|soggetto|procedura|normativa|entita|analisi',
-    }),
+    error: 'deve essere uno tra concetto|soggetto|procedura|normativa|entita|analisi',
   }),
   tags: z.array(z.string()).min(1, 'deve contenere almeno un tag'),
   fonti: z.array(z.string()),
