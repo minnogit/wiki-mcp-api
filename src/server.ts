@@ -1,4 +1,4 @@
-import { MCPServer } from '@mastra/mcp'
+import { MCPServer, type MCPServerSkills } from '@mastra/mcp'
 import type { WikiService } from './wiki/service.js'
 import { DEFAULT_WIKI_NAME } from './config.js'
 import { auditTools, type ExecutableTool } from './audit.js'
@@ -16,6 +16,7 @@ import { wikiGraphTool } from './tools/graph.js'
 import { wikiStatusTool } from './tools/status.js'
 import { wikiProposePageTool } from './tools/propose-page.js'
 import type { Proposer } from './proposals.js'
+import { createSkillsFilesystem } from './skills.js'
 
 // Tool di sola lettura: sono gli unici esposti al server HTTP remoto (src/http.ts) senza
 // ulteriore configurazione. I tool di scrittura immediata (wikiWritePage, wikiAppendLog) restano disponibili solo via stdio
@@ -157,6 +158,13 @@ export function registerWikiGauge(svc: WikiService, tel: Telemetry = processTele
   )
 }
 
+// Skill della wiki (estensione MCP Skills): montate solo se la wiki ha una cartella `skillsDir`,
+// su stdio e su HTTP (sono testo di sola lettura, vedi src/skills.ts). Senza, il server è identico.
+function skillsOption(svc: WikiService): { skills?: MCPServerSkills } {
+  const dir = svc.context.skillsDir
+  return dir ? { skills: { files: createSkillsFilesystem(dir) } } : {}
+}
+
 // Server completo (lettura + scrittura), esposto solo via stdio locale (src/stdio.ts).
 export function buildServer(svc: WikiService, tel: Telemetry = processTelemetry()): MCPServer {
   const sources = svc.context.rawDir !== undefined
@@ -168,6 +176,7 @@ export function buildServer(svc: WikiService, tel: Telemetry = processTelemetry(
     description: 'Ponte MCP tra agenti AI e una wiki di dominio in markdown',
     // Client 2025 (initialize + sessione, es. Claude Code/VS Code/Cursor) serviti senza sessione.
     legacy: 'stateless',
+    ...skillsOption(svc),
     instructions: buildInstructions(svc.context.domain, { sources }),
     tools: audited(
       svc,
@@ -204,6 +213,7 @@ export function buildRemoteServer(
     description: 'Ponte MCP di sola lettura verso una wiki di dominio in markdown',
     // Client 2025 (initialize + sessione, es. Claude Code/VS Code/Cursor) serviti senza sessione.
     legacy: 'stateless',
+    ...skillsOption(svc),
     instructions: `${buildInstructions(svc.context.domain, { sources, proposals: proposer !== undefined })}\n\n${
       sources
         ? 'Questa istanza è di sola lettura: wikiWritePage e wikiAppendLog non sono disponibili qui.'

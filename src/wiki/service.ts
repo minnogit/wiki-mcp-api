@@ -67,6 +67,11 @@ export interface WikiContext {
   /** fuso IANA con cui rendere le date derivate dall'mtime; assente = fuso del processo */
   tz?: string
   /**
+   * Cartella delle skill (una sottocartella per skill, con `SKILL.md`), percorso assoluto. Solo
+   * configurazione: il service non la usa, la monta `src/server.ts`. Assente = nessuna skill.
+   */
+  skillsDir?: string
+  /**
    * Proposte di modifica da remoto (solo configurazione: il service non le usa). Senza, il tool
    * `wikiProposePage` non è montato per questa wiki.
    */
