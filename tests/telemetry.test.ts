@@ -123,8 +123,10 @@ describe('stdio: stdout è solo protocollo MCP', () => {
         params: { name: 'wikiSearch', arguments: { q: 'uno' }, _meta: meta },
       })
       const deadline = Date.now() + 20_000
-      while (!/"id":4/.test(out) && Date.now() < deadline)
-        await new Promise((r) => setTimeout(r, 50))
+      // Le richieste girano in parallelo: le risposte possono arrivare fuori ordine,
+      // quindi si aspettano tutte e quattro, non solo l'ultima inviata.
+      const answered = () => [1, 2, 3, 4].every((id) => new RegExp(`"id":${id}[,}]`).test(out))
+      while (!answered() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
       child.kill('SIGTERM')
       await new Promise((r) => child.once('close', r))
 
@@ -137,12 +139,14 @@ describe('stdio: stdout è solo protocollo MCP', () => {
       expect(out).not.toContain('"event"')
       expect(err).not.toContain(SECRET_CONTENT)
 
-      await new Promise((r) => setTimeout(r, 100))
-      const audit = fs
-        .readFileSync(auditFile, 'utf8')
-        .trim()
-        .split('\n')
-        .map((l) => JSON.parse(l) as Ev)
+      const readAudit = () =>
+        (fs.existsSync(auditFile) ? fs.readFileSync(auditFile, 'utf8') : '')
+          .split('\n')
+          .filter(Boolean)
+      const auditDeadline = Date.now() + 5_000
+      while (readAudit().length < 2 && Date.now() < auditDeadline)
+        await new Promise((r) => setTimeout(r, 50))
+      const audit = readAudit().map((l) => JSON.parse(l) as Ev)
       expect(audit.map((e) => e.tool).sort()).toEqual(['wikiSearch', 'wikiWritePage'])
       expect(audit.every((e) => e.principal.id === 'local' && e.outcome === 'ok')).toBe(true)
       expect(fs.readFileSync(auditFile, 'utf8')).not.toContain(SECRET_CONTENT)
