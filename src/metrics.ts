@@ -27,6 +27,10 @@ export type Outcome = (typeof OUTCOMES)[number]
 export const PROPOSAL_OUTCOMES = ['created', 'denied', 'error'] as const
 export type ProposalOutcome = (typeof PROPOSAL_OUTCOMES)[number]
 
+/** Esiti di una scrittura remota (`wiki_mcp_writes_total`): commit fatto, nulla da cambiare, conflitto, rifiuto, errore. */
+export const WRITE_OUTCOMES = ['committed', 'unchanged', 'conflict', 'denied', 'error'] as const
+export type WriteOutcome = (typeof WRITE_OUTCOMES)[number]
+
 const DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 
 function escapeLabel(value: string): string {
@@ -144,4 +148,5 @@ export const METRIC = {
   httpRequests: 'wiki_mcp_http_requests_total',
   wikiPages: 'wiki_mcp_wiki_pages',
   proposals: 'wiki_mcp_proposals_total',
+  writes: 'wiki_mcp_writes_total',
 } as const

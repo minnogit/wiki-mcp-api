@@ -41,6 +41,7 @@ export interface JwtConfig {
   userClaim: string
   wikis: readonly string[] | '*'
   propose: readonly string[] | '*'
+  write: readonly string[] | '*'
   /**
    * Politica per gruppo, per le sole wiki che hanno `access` (WIKI_CONFIG). Le altre wiki
    * restano governate da `wikis` / `propose`. Vuota = comportamento storico.
@@ -113,6 +114,7 @@ export function jwtConfigFromEnv(
     'MCP_JWT_USER_CLAIM',
     'MCP_JWT_WIKIS',
     'MCP_JWT_PROPOSE',
+    'MCP_JWT_WRITE',
   ].filter((k) => get(k) !== undefined)
   if (!jwksUrl && !publicKeyFile) {
     if (others.length > 0) {
@@ -143,12 +145,18 @@ export function jwtConfigFromEnv(
   }
   const wikis = list(env.MCP_JWT_WIKIS, '*')
   const propose = list(env.MCP_JWT_PROPOSE, '')
+  const write = list(env.MCP_JWT_WRITE, '')
   checkWikiNames('MCP_JWT_WIKIS', wikis, wikiNames)
   checkWikiNames('MCP_JWT_PROPOSE', propose, wikiNames)
-  if (propose !== '*' && wikis !== '*') {
-    for (const n of propose) {
+  checkWikiNames('MCP_JWT_WRITE', write, wikiNames)
+  for (const [name, value] of [
+    ['MCP_JWT_PROPOSE', propose],
+    ['MCP_JWT_WRITE', write],
+  ] as const) {
+    if (value === '*' || wikis === '*') continue
+    for (const n of value) {
       if (!wikis.includes(n)) {
-        throw new ConfigError(`MCP_JWT_PROPOSE: la wiki "${n}" non è in MCP_JWT_WIKIS.`)
+        throw new ConfigError(`${name}: la wiki "${n}" non è in MCP_JWT_WIKIS.`)
       }
     }
   }
@@ -161,6 +169,7 @@ export function jwtConfigFromEnv(
     userClaim: get('MCP_JWT_USER_CLAIM') ?? 'preferred_username',
     wikis,
     propose,
+    write,
     access,
     wikiNames: wikiNames ?? [],
   }
@@ -170,27 +179,39 @@ const matches = (entries: readonly string[], groups: readonly string[]): boolean
   entries.includes('*') || entries.some((e) => groups.includes(e))
 
 /**
- * Wiki leggibili e proponibili da un principal JWT con questi gruppi. Le wiki con `access` si
- * decidono solo dai gruppi (MCP_JWT_WIKIS / MCP_JWT_PROPOSE sono ignorate per loro; il gruppo
- * `admin` non dà accesso implicito); le altre seguono le variabili. `propose` senza `read` non
- * è mai efficace. Senza nessun `access` si restituiscono i valori delle variabili, invariati.
+ * Wiki leggibili, proponibili e scrivibili da un principal JWT con questi gruppi. Le wiki con
+ * `access` si decidono solo dai gruppi (MCP_JWT_WIKIS / MCP_JWT_PROPOSE / MCP_JWT_WRITE sono
+ * ignorate per loro; il gruppo `admin` non dà accesso implicito); le altre seguono le variabili.
+ * `propose` e `write` senza `read` non sono mai efficaci. Senza nessun `access` si restituiscono
+ * i valori delle variabili, invariati.
  */
 export function resolveJwtAccess(
   config: JwtConfig,
   groups: readonly string[],
-): { wikis: readonly string[] | '*'; propose: readonly string[] | '*' } {
-  if (config.access.size === 0) return { wikis: config.wikis, propose: config.propose }
+): {
+  wikis: readonly string[] | '*'
+  propose: readonly string[] | '*'
+  write: readonly string[] | '*'
+} {
+  if (config.access.size === 0)
+    return { wikis: config.wikis, propose: config.propose, write: config.write }
   const has = (v: readonly string[] | '*', n: string) => v === '*' || v.includes(n)
   const wikis: string[] = []
   const propose: string[] = []
+  const write: string[] = []
   for (const name of config.wikiNames) {
     const policy = config.access.get(name)
     const read = policy ? matches(policy.read, groups) : has(config.wikis, name)
     if (!read) continue
     wikis.push(name)
     if (policy ? matches(policy.propose, groups) : has(config.propose, name)) propose.push(name)
+    if (policy ? matches(policy.write, groups) : has(config.write, name)) write.push(name)
   }
-  return { wikis: Object.freeze(wikis), propose: Object.freeze(propose) }
+  return {
+    wikis: Object.freeze(wikis),
+    propose: Object.freeze(propose),
+    write: Object.freeze(write),
+  }
 }
 
 /** Valore di un claim da un percorso a punti (`realm_access.roles`); prima il nome letterale. */
@@ -275,6 +296,7 @@ export function createJwtVerifier(
         groups,
         wikis: rights.wikis,
         propose: rights.propose,
+        write: rights.write,
       })
       return { principal }
     } catch (error) {

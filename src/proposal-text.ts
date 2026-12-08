@@ -120,6 +120,37 @@ export function prBody(meta: ProposalMeta): string {
   ].join('\n')
 }
 
+export interface WriteMeta {
+  user: string
+  principalId: string
+  /** percorsi scritti (già validati) */
+  paths: readonly string[]
+  /** è stata aggiunta una voce a log.md */
+  log: boolean
+  /** oggetto proposto dal client (facoltativo) */
+  message?: string
+}
+
+/**
+ * Messaggio di commit di una scrittura remota: oggetto su una riga (quello del client, ridotto a
+ * una riga, o uno generato), elenco dei file, trailer `Written-by`. Come per le proposte, nessun
+ * valore utente può aggiungere righe o trailer.
+ */
+export function writeCommitMessage(meta: WriteMeta): string {
+  const files = [...meta.paths, ...(meta.log ? ['log.md'] : [])]
+  const fallback =
+    meta.paths.length === 1
+      ? `wiki: ${meta.paths[0]}`
+      : meta.paths.length === 0
+        ? 'wiki: voce di log'
+        : `wiki: ${meta.paths.length} pagine`
+  const subject = oneLine(meta.message?.trim() ? meta.message : fallback, 120)
+  const who = proposerLabel(meta.user, meta.principalId).replace(/[<>]/g, '')
+  const list = files.slice(0, 50).map((f) => `- ${oneLine(f, 200)}`)
+  if (files.length > 50) list.push(`- … e altri ${files.length - 50}`)
+  return `${subject}\n\n${list.join('\n')}\n\nWritten-by: ${who}`
+}
+
 /** Frammento adatto a un nome di branch: ASCII minuscolo, trattini, al massimo `max` caratteri. */
 export function slug(value: string, max: number): string {
   const s = value
